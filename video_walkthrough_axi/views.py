@@ -11,35 +11,40 @@ from PIL import Image, ImageDraw
 
 from .bundle import event_time, load_timeline, local_artifact, read_manifest, screen_time
 from .media import EvidenceError, digest
+from .schema import (
+    DEFAULT_EVENT_FIELDS,
+    FRAME_FIELDS,
+    OVERVIEW_FIELDS,
+    TEXT_LIMIT,
+)
 
-TEXT_LIMIT = 500
 
-
-def preview(text: str) -> tuple[str, bool]:
-    return text[:TEXT_LIMIT], len(text) > TEXT_LIMIT
+def preview(text: str, full: bool) -> tuple[str, bool]:
+    if full or len(text) <= TEXT_LIMIT:
+        return text, False
+    return f"{text[:TEXT_LIMIT]}… (truncated, {len(text)} chars total)", True
 
 
 def frame_index(event: dict) -> dict:
-    fields = ("time", "change_start", "path", "reason", "global_delta", "tile_delta", "flags")
-    return {field: event[field] for field in fields}
+    return {field: event[field] for field in FRAME_FIELDS}
 
 
-def frame_preview(event: dict, include_ocr: bool) -> dict:
+def frame_preview(event: dict, include_ocr: bool, full: bool) -> dict:
     result = {"kind": "frame", **frame_index(event), "speech": None}
     if include_ocr:
         ocr = event.get("ocr")
-        text, truncated = preview(ocr["text"]) if ocr is not None else (None, False)
+        text, truncated = preview(ocr["text"], full) if ocr is not None else (None, False)
         result.update(ocr=text, ocr_truncated=truncated)
         if ocr is not None:
             result["flags"] = event["flags"] + ocr["flags"]
     return result
 
 
-def event_preview(event: dict, include_ocr: bool) -> dict:
+def event_preview(event: dict, include_ocr: bool, full: bool) -> dict:
     if event["kind"] == "frame":
-        return frame_preview(event, include_ocr)
+        return frame_preview(event, include_ocr, full)
     segment = event["speech"]
-    text, truncated = preview(segment["text"])
+    text, truncated = preview(segment["text"], full)
     result = {
         "kind": "speech",
         "time": event["time"],
@@ -81,6 +86,8 @@ def inspect_window(
     kind: str | None = None,
     min_delta: float = 0.0,
     include_ocr: bool = False,
+    fields: tuple[str, ...] | None = None,
+    full: bool = False,
 ) -> dict:
     manifest = read_manifest(root)
     timeline = load_timeline(root, manifest)
@@ -114,26 +121,36 @@ def inspect_window(
     paths.discard(None)
     for path in sorted(paths):
         verify_screenshot(root, frames[path])
+    selected = fields or (*DEFAULT_EVENT_FIELDS, *(("ocr",) if include_ocr else ()))
+
+    def project(event: dict) -> dict:
+        row = event_preview(event, include_ocr, full)
+        return {field: row.get(field) for field in selected}
+
     return {
-        "events": [event_preview(event, include_ocr) for event in events],
-        "preceding_screen": frame_preview(context, include_ocr) if context else None,
+        "events": [project(event) for event in events],
+        "preceding_screen": project(context) if context else None,
         "from": begin,
         "to": end,
         "returned": len(events),
+        "total": len(window),
         "next_cursor": f"{identity}:{following}" if following < len(window) else None,
         "timeline": manifest["artifacts"]["timeline"]["path"],
         "flags": [flag for flag in manifest["flags"] if include_ocr or not flag.startswith("ocr-")],
     }
 
 
-def overview(root: Path) -> dict:
+def overview(
+    root: Path, *, fields: tuple[str, ...] = OVERVIEW_FIELDS[:-1], full: bool = False
+) -> dict:
     manifest = read_manifest(root)
     timeline = load_timeline(root, manifest)
     frames = []
     speech = []
     for event in timeline:
         if event["kind"] == "frame":
-            frames.append({"index": len(frames) + 1, **frame_index(event)})
+            if "frames" in fields:
+                frames.append({"index": len(frames) + 1, **frame_index(event)})
             continue
         segment = event["speech"]
         flags = set(segment["flags"])
@@ -153,17 +170,16 @@ def overview(root: Path) -> dict:
                     }
                 )
         else:
-            text, truncated = preview(segment["text"])
+            text, _ = preview(segment["text"], full)
             speech.append(
                 {
                     "start": segment["start"],
                     "end": segment["end"],
                     "text": text,
-                    "truncated": truncated,
                     "flags": segment["flags"],
                 }
             )
-    return {
+    result = {
         "media": manifest["media"],
         "flags": manifest["flags"],
         "counts": {key: manifest["counts"][key] for key in ("frames", "speech_segments", "events")},
@@ -171,6 +187,7 @@ def overview(root: Path) -> dict:
         "speech": speech,
         "frames": frames,
     }
+    return {field: result[field] for field in fields}
 
 
 def contact_sheet(root: Path, begin: float | None, end: float | None) -> dict:
@@ -322,3 +339,20 @@ def walkthrough(root: Path, *, include_ocr: bool = False) -> str:
                 lines += ["", f"Review OCR ({', '.join(ocr['flags'])})."]
         lines.append("")
     return "\n".join(lines)
+
+
+def save_walkthrough(root: Path, *, include_ocr: bool) -> dict:
+    from .hooks import atomic_write
+
+    markdown = walkthrough(root, include_ocr=include_ocr)
+    fingerprint = hashlib.sha256(markdown.encode("utf-8")).hexdigest()[:16]
+    name = f"walkthrough-{fingerprint}.md"
+    path = root / name
+    if path.is_symlink():
+        raise EvidenceError(f"Remove the symlink at {name} before generating the draft.")
+    if path.exists():
+        if path.read_text(encoding="utf-8") != markdown:
+            raise EvidenceError(f"Move the edited draft at {name} before generating it again.")
+    else:
+        atomic_write(path, markdown)
+    return {"path": name, "format": "markdown"}

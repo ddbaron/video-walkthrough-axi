@@ -8,7 +8,7 @@ import wave
 
 import numpy as np
 import pytest
-from cli_helpers import cli, manifest_of, toon
+from cli_helpers import draft, manifest_of, toon
 
 from video_walkthrough_axi import bundle as bundles
 from video_walkthrough_axi import evidence, remote_asr, views
@@ -328,7 +328,7 @@ def test_word_joining_and_unknown_confidence_silence_grouping(demo, tmp_path):
     assert "likely-silence-hallucination" in summary["speech"][0]["flags"]
     assert summary["speech"][1]["text"] == "Clear spoken words."
 
-    md = cli("walkthrough", bundle)
+    md = draft(bundle)
     assert "Clear spoken words." in md
     assert "Clearspokenwords" not in md
 
