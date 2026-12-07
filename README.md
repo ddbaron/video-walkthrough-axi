@@ -4,7 +4,7 @@ Turn a software recording into a timestamped transcript, native screenshots, a m
 
 ## Install
 
-Use Python 3.11 or later on macOS or Linux. Install FFmpeg and FFprobe and put them on `PATH`. For recordings with audio, use Apple Silicon and install the `mlx` extra. Tesseract with English language data is optional.
+Use Python 3.11 or later on macOS or Linux. Install FFmpeg and FFprobe and put them on `PATH`. For local offline transcription of recordings with audio, use Apple Silicon and install the `mlx` extra. You can also opt in to a private OpenAI-compatible HTTP speech-to-text service on macOS or Linux without installing `mlx`. Tesseract with English language data is optional.
 
 ```sh
 git clone https://github.com/ddbaron/video-walkthrough-axi.git
@@ -25,6 +25,13 @@ hf download mlx-community/whisper-large-v3-turbo-q4 config.json weights.npz \
 
 `hf` is installed with the `mlx` extra. An existing MLX Whisper directory with a `config.json` and `weights.safetensors` or `weights.npz` also works. Pass its local path with `--model DIR`.
 
+To use a self-hosted OpenAI-compatible speech-to-text endpoint instead of local MLX Whisper, pass `--asr-url URL` and `--asr-model NAME` (mutually exclusive with `--model`):
+
+```sh
+video-walkthrough-axi prepare ./recording.mp4 --out "$bundle" \
+  --asr-url http://127.0.0.1:8080/v1 --asr-model tdt-0.6b-v3-f16
+```
+
 ## Commands
 
 ```sh
@@ -38,7 +45,7 @@ video-walkthrough-axi frame "$bundle" --at 00:15.250 --crop 400,160,240,90
 video-walkthrough-axi walkthrough "$bundle" > "$bundle/walkthrough.md"
 ```
 
-- **`prepare FILE --out DIR`** scans decoded frames at native resolution and merges near-identical screens using a color difference threshold. It builds a private evidence bundle, detects the speech language automatically when an audio stream is present, and publishes the manifest after validating the artifacts. OCR defaults to off. Pass `--ocr auto` to run Tesseract when available. An existing bundle can reuse evidence keyed by source SHA-256, settings, and backend and model versions.
+- **`prepare FILE --out DIR`** scans decoded frames at native resolution and merges near-identical screens using a color difference threshold. It builds a private evidence bundle, detects the speech language automatically when an audio stream is present, and publishes the manifest after validating the artifacts. Audio uses local MLX Whisper (`--model DIR`) by default, or an opt-in private OpenAI-compatible STT endpoint (`--asr-url URL --asr-model NAME`). OCR defaults to off. Pass `--ocr auto` to run Tesseract when available. An existing bundle can reuse evidence keyed by source SHA-256, settings, and backend and model versions.
 - **`overview BUNDLE`** returns recording metadata, flags, speech previews, and the full frame index. Consecutive speech segments flagged for both quiet audio and low confidence appear as a single entry with a time range and a count. The linked transcript retains the original speech evidence.
 - **`inspect BUNDLE --from TIME --to TIME`** returns events in recording order with the preceding screenshot, where available. Use `--kind frame` or `--kind speech` to filter events and `--min-delta FRACTION` to filter frames by the fraction of screen pixels that changed. Frame events enter the window at `change_start` and report the actual PNG timestamp as `time`. For extended-motion frames, `change_start` records when the motion began, and `time` determines window placement, screen context, and speech attribution. Follow `next_cursor` with `--cursor` and the same window and filters. The default limit is 20 events, with a maximum of 100 per page. Speech previews are capped at 500 characters. Pass `--ocr on` to include previews of stored OCR, and open the timeline for full text and word boxes.
 - **`contact-sheet BUNDLE`** saves PNG grids of up to 20 thumbnails each under `BUNDLE/extracts/`. Labels show each screenshot’s position in the overview frame index and its actual timestamp. Use `--from TIME` and `--to TIME` to narrow the selection. Open the native screenshots to verify text and values.
@@ -49,7 +56,7 @@ Times accept seconds, `MM:SS`, or `HH:MM:SS`, including fractional seconds. Comm
 
 ## Bundle and privacy
 
-Once dependencies and the model are installed, all commands run offline without credentials. The tool loads the specified model from disk and opens the recording with local file protocols. OCR runs locally. The original video stays at its source path.
+Once dependencies and the model are installed, all commands run offline without credentials by default. The tool loads the specified local model from disk and opens the recording with local file protocols. When you explicitly pass `--asr-url` and `--asr-model`, `prepare` uploads 90-second 16 kHz mono WAV chunks to `{URL}/audio/transcriptions` using `verbose_json` word timestamps and restores each chunk's timestamp offset relative to the recording origin. `--asr-url` is restricted to loopback, private, and tailnet hosts (`127.0.0.0/8`, `::1`, RFC 1918, `fc00::/7`, and `100.64.0.0/10`) with HTTP proxies and redirects disabled. Remote ASR errors fail immediately without falling back to another backend. OCR runs locally. The original video stays at its source path.
 
 Prepare and frame use a private directory under the system temporary directory, outside the evidence bundle, to read a copy of the recording that matches the verified hash. Allow enough space there for the copy while either command runs.
 

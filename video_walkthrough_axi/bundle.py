@@ -25,6 +25,7 @@ from .media import (
     samples,
     verify_png,
 )
+from .remote_asr import RemoteASRConfig
 
 SCHEMA_VERSION = 2
 
@@ -129,7 +130,14 @@ def merge(frames: list[dict], transcript: dict) -> list[dict]:
     return sorted(events, key=event_time)
 
 
-def build(staging: Path, name: str, source: Path, manifest: dict, backend_dir: Path) -> None:
+def build(
+    staging: Path,
+    name: str,
+    source: Path,
+    manifest: dict,
+    backend_dir: Path,
+    remote_asr: RemoteASRConfig | None = None,
+) -> None:
     prefix = f"evidence/{name}"
     frames_dir = staging / "frames"
     frames_dir.mkdir()
@@ -153,7 +161,7 @@ def build(staging: Path, name: str, source: Path, manifest: dict, backend_dir: P
     if not frames:
         raise EvidenceError("The source contains no decodable video frames.")
 
-    transcript = transcribe(source, media, backend_dir, staging / "audio.tmp.wav")
+    transcript = transcribe(source, media, backend_dir, staging / "audio.tmp.wav", remote_asr)
     ocr = screen_text(paths, backend_dir if settings["ocr"] is not None else None)
     for frame, text in zip(frames, ocr, strict=True):
         if text is not None:
@@ -180,7 +188,14 @@ def build(staging: Path, name: str, source: Path, manifest: dict, backend_dir: P
         manifest["artifacts"][key] = {"path": f"{prefix}/{path.name}", "sha256": digest(path)}
 
 
-def prepare(source: Path, root: Path, model: Path | None, ocr: str = "off") -> dict:
+def prepare(
+    source: Path,
+    root: Path,
+    model: Path | None,
+    ocr: str = "off",
+    asr_url: str | None = None,
+    asr_model: str | None = None,
+) -> dict:
     if not source.is_file():
         raise EvidenceError("Provide a regular, local recording file.")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -194,7 +209,13 @@ def prepare(source: Path, root: Path, model: Path | None, ocr: str = "off") -> d
         if (root / "manifest.json").exists():
             read_manifest(root)
         media = probe(recording)
-        settings, evidence_backends, inputs = backend_config(media, model, ocr)
+        settings, evidence_backends, inputs = backend_config(media, model, ocr, asr_url, asr_model)
+        asr_backend = evidence_backends["asr"]
+        remote_asr = (
+            RemoteASRConfig(asr_backend["base_url"], asr_backend["model"])
+            if asr_backend and asr_backend.get("name") == "openai-compatible-http"
+            else None
+        )
         config = {
             "schema_version": SCHEMA_VERSION,
             "generator_version": __version__,
@@ -227,8 +248,12 @@ def prepare(source: Path, root: Path, model: Path | None, ocr: str = "off") -> d
                 name = f"{cache_key}-{staging.name.removeprefix('.stage-')}"
                 with tempfile.TemporaryDirectory(prefix=".backend-", dir=staging) as backend:
                     snapshot_inputs(Path(backend), inputs)
-                    build(staging, name, recording, manifest, Path(backend))
-                if backend_config(media, model, ocr) != (settings, evidence_backends, inputs):
+                    build(staging, name, recording, manifest, Path(backend), remote_asr)
+                if backend_config(media, model, ocr, asr_url, asr_model) != (
+                    settings,
+                    evidence_backends,
+                    inputs,
+                ):
                     raise EvidenceError("Speech or OCR backend inputs changed during processing.")
                 ensure_unchanged(source, signature)
                 write_json(staging / "manifest.json", manifest, indent=2)

@@ -99,7 +99,7 @@ def parser() -> EvidenceParser:
 
     setup = commands.add_parser(
         "prepare",
-        help="build or reuse an offline evidence bundle",
+        help="build or reuse an evidence bundle (offline by default)",
         allow_abbrev=False,
     )
     setup.add_argument("file", type=Path, metavar="FILE")
@@ -109,6 +109,16 @@ def parser() -> EvidenceParser:
         type=Path,
         metavar="DIR",
         help="local MLX Whisper model",
+    )
+    setup.add_argument(
+        "--asr-url",
+        metavar="URL",
+        help="opt-in remote OpenAI-compatible STT base URL (loopback, private, or tailnet)",
+    )
+    setup.add_argument(
+        "--asr-model",
+        metavar="NAME",
+        help="model name for --asr-url",
     )
     setup.add_argument(
         "--ocr",
@@ -198,6 +208,8 @@ def main() -> int:
                         args.out.resolve(),
                         args.model.resolve() if args.model is not None else None,
                         args.ocr,
+                        asr_url=args.asr_url,
+                        asr_model=args.asr_model,
                     )
                 )
             case "inspect":
