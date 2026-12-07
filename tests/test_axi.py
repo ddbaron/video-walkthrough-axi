@@ -52,6 +52,10 @@ def test_home_and_walkthrough(demo, tmp_path):
     assert bundle.name in home["bundles"]
     assert " overview " in home["help"][0]
     assert toon(cwd=bundle)["bundles"] == ["."]
+    invocation = shlex.split(home["bin"])
+    assert Path(invocation[0]).is_absolute()
+    version = subprocess.run([*invocation, "--version"], capture_output=True, text=True)
+    assert version.returncode == 0 and version.stdout.strip()
 
     markdown = cli("walkthrough", bundle)
     assert markdown.startswith("# Draft walkthrough")
@@ -75,10 +79,11 @@ def test_home_skips_unreadable_children(tmp_path):
 def test_full_previews_and_pagination(demo, tmp_path, monkeypatch):
     source, _ = demo
     bundle = tmp_path / "bundle with spaces"
-    long_text = "É" * 601
+    first_text = "É" * 500 + "TAIL-ONE"
+    second_text = "É" * 500 + "TAIL-TWO"
     segments = [
-        {"start": start, "end": start + 0.5, "text": long_text, "words": [], "flags": []}
-        for start in (1, 2)
+        {"start": start, "end": start + 0.5, "text": text, "words": [], "flags": []}
+        for start, text in ((1, first_text), (2, second_text))
     ]
     monkeypatch.setattr(
         bundles, "transcribe", lambda *_: {"language": "en", "segments": segments, "flags": []}
@@ -88,29 +93,32 @@ def test_full_previews_and_pagination(demo, tmp_path, monkeypatch):
     args = ("inspect", bundle, "--from", 0, "--to", 3, "--kind", "speech", "--limit", 1)
     page = toon(*args)
     assert page["total"] == 2 and page["returned"] == 1
-    assert page["events"][0]["speech"].endswith("(truncated, 601 chars total)")
-    marker = toon(*args, "--fields", "speech_truncated")
+    preview = page["events"][0]["speech"]
+    assert "TAIL-ONE" not in preview
+    assert preview.startswith(first_text[:500])
+    assert preview.endswith("(truncated, 508 chars total)")
+    marker = toon(*args, "--fields", "speech_truncated", "--cursor", page["next_cursor"])
     assert marker["events"] == [{"speech_truncated": True}]
     hint = next(hint for hint in marker["help"] if "--full" in hint)
-    assert toon(*shlex.split(hint)[1:])["events"] == [
-        {"speech_truncated": False, "speech": long_text}
-    ]
+    hint_args = shlex.split(hint)[1:]
+    assert hint_args[hint_args.index("--cursor") + 1] == page["next_cursor"]
+    assert toon(*hint_args)["events"] == [{"speech_truncated": False, "speech": second_text}]
     next_args = shlex.split(page["help"][0])[1:]
     full_args = shlex.split(page["help"][1])[1:]
     next_page = toon(*next_args)
     assert next_page["total"] == 2 and next_page["next_cursor"] is None
     full = toon(*full_args, "--fields", "speech")
-    assert full["events"] == [{"speech": long_text}]
+    assert full["events"] == [{"speech": first_text}]
     assert not any("--full" in hint and "--cursor" not in hint for hint in full["help"])
     overview = toon("overview", bundle, "--fields", "speech")
     assert overview["speech"][0]["text"] == page["events"][0]["speech"]
-    assert toon(*shlex.split(overview["help"][0])[1:])["speech"][0]["text"] == long_text
+    assert toon(*shlex.split(overview["help"][0])[1:])["speech"][0]["text"] == first_text
 
 
 def test_ocr_truncation_hint(demo, tmp_path, monkeypatch):
     source, _ = demo
     bundle = tmp_path / "ocr preview"
-    long_text = "W" * 601
+    long_text = "W" * 500 + "TAIL-MARKER"
     settings = {
         "asr": None,
         "ocr": {"page_segmentation": 11, "language": "eng"},
@@ -128,7 +136,16 @@ def test_ocr_truncation_hint(demo, tmp_path, monkeypatch):
     )
     bundles.prepare(source, bundle, None, "auto")
 
-    args = ("inspect", bundle, "--from", 0, "--to", 20, "--limit", 100, "--ocr", "on")
+    base = ("inspect", bundle, "--from", 0, "--to", 20, "--limit", 100)
+    without_ocr = toon(*base, "--fields", "kind,ocr")
+    assert without_ocr["events"] and all(event["ocr"] is None for event in without_ocr["events"])
+
+    args = (*base, "--ocr", "on")
+    preview = toon(*args, "--fields", "kind,ocr")
+    assert preview["events"]
+    assert all("TAIL-MARKER" not in event["ocr"] for event in preview["events"])
+    assert all(event["ocr"].startswith(long_text[:500]) for event in preview["events"])
+    assert all(event["ocr"].endswith("(truncated, 511 chars total)") for event in preview["events"])
     marker = toon(*args, "--fields", "kind,ocr_truncated")
     frames = [event for event in marker["events"] if event["kind"] == "frame"]
     assert frames and all(event["ocr_truncated"] is True for event in frames)
@@ -145,6 +162,8 @@ def test_error_guidance(demo, tmp_path):
     assert "--fields" in error["help"] and "--full" in error["help"]
     invalid = toon("overview", "bundle", "--fields", "unexpected", code=2)
     assert "choose from media" in invalid["error"]
+    all_alias = toon("overview", "bundle", "--fields", "all", code=2)
+    assert "unknown fields all" in all_alias["error"]
     missing = toon("overview", tmp_path / "missing", code=1)
     assert "prepare <recording>" in missing["help"]
     assert "--agent" in toon("setup", "hooks", "--agent", "codex", "--unknown", code=2)["help"]

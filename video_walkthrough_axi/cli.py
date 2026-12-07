@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .hooks import AGENTS, PROGRAM, bundle_directories, last_session
+from .hooks import AGENTS, PROGRAM, bundle_directories, executable_args, last_session
 from .schema import (
     DEFAULT_EVENT_FIELDS,
     DEFAULT_OVERVIEW_FIELDS,
@@ -275,12 +275,8 @@ def command_line(command, *args):
 def home(cli):
     directory = Path.cwd()
     bundles = bundle_directories(directory)
-    executable = str(Path(sys.argv[0]).absolute())
-    user_home = str(Path.home())
-    if executable.startswith(user_home + "/"):
-        executable = "~" + executable[len(user_home) :]
     return {
-        "bin": executable,
+        "bin": shlex.join(executable_args()),
         "description": cli.description,
         "total": len(bundles),
         "bundles": [str(path.relative_to(directory)) for path in bundles[:10]],
