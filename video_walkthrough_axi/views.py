@@ -19,6 +19,10 @@ from .schema import (
 )
 
 
+class CursorError(EvidenceError):
+    """A cursor that does not match the current window and filters."""
+
+
 def preview(text: str, full: bool) -> tuple[str, bool]:
     if full or len(text) <= TEXT_LIMIT:
         return text, False
@@ -69,10 +73,10 @@ def _cursor_offset(cursor: str | None, identity: str, window_size: int) -> int:
     if cursor is None:
         return 0
     if not re.fullmatch(rf"{identity}:[0-9]{{1,10}}", cursor):
-        raise EvidenceError("Invalid cursor for this bundle, time window and filters.")
+        raise CursorError("Invalid cursor for this bundle, time window and filters.")
     offset = int(cursor.split(":")[1])
     if not 0 < offset < window_size:
-        raise EvidenceError("Cursor offset is outside this time window.")
+        raise CursorError("Cursor offset is outside this time window.")
     return offset
 
 
@@ -339,20 +343,3 @@ def walkthrough(root: Path, *, include_ocr: bool = False) -> str:
                 lines += ["", f"Review OCR ({', '.join(ocr['flags'])})."]
         lines.append("")
     return "\n".join(lines)
-
-
-def save_walkthrough(root: Path, *, include_ocr: bool) -> dict:
-    from .hooks import atomic_write
-
-    markdown = walkthrough(root, include_ocr=include_ocr)
-    fingerprint = hashlib.sha256(markdown.encode("utf-8")).hexdigest()[:16]
-    name = f"walkthrough-{fingerprint}.md"
-    path = root / name
-    if path.is_symlink():
-        raise EvidenceError(f"Remove the symlink at {name} before generating the draft.")
-    if path.exists():
-        if path.read_text(encoding="utf-8") != markdown:
-            raise EvidenceError(f"Move the edited draft at {name} before generating it again.")
-    else:
-        atomic_write(path, markdown)
-    return {"path": name, "format": "markdown"}

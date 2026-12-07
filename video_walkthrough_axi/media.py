@@ -18,6 +18,10 @@ class EvidenceError(Exception):
     """A user-facing processing error."""
 
 
+class CropError(EvidenceError):
+    """A crop rectangle that does not fit the decoded frame."""
+
+
 def device_signature(path: Path | int) -> tuple:
     info = os.stat(path)
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
@@ -114,9 +118,7 @@ class Sample:
         if crop is not None:
             x, y, width, height = crop
             if x + width > image.width or y + height > image.height:
-                raise EvidenceError(
-                    f"Crop exceeds the decoded frame ({image.width}×{image.height})."
-                )
+                raise CropError(f"Crop exceeds the decoded frame ({image.width}×{image.height}).")
             image = image.crop((x, y, x + width, y + height))
         image.save(path, format="PNG", compress_level=3)
 

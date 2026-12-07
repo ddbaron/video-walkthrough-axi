@@ -21,8 +21,7 @@ def toon(*args, code=0, cwd=None):
 
 
 def draft(bundle, *args):
-    result = toon("walkthrough", bundle, *args)
-    return (bundle / result["path"]).read_text(encoding="utf-8")
+    return cli("walkthrough", bundle, *args)
 
 
 def manifest_of(bundle):

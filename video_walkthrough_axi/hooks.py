@@ -48,13 +48,7 @@ def atomic_write(path: Path, text: str) -> None:
 
 
 def capture_session(root: Path) -> dict:
-    bundles = bundle_directories(root)
-    counts = {
-        "bundles": len(bundles),
-        "drafts": sum(
-            1 for bundle in bundles for path in bundle.glob("walkthrough-*.md") if path.is_file()
-        ),
-    }
+    counts = {"bundles": len(bundle_directories(root))}
     atomic_write(root / SNAPSHOT, json.dumps(counts) + "\n")
     return counts
 
@@ -62,10 +56,8 @@ def capture_session(root: Path) -> dict:
 def last_session(root: Path) -> dict:
     try:
         data = json.loads((root / SNAPSHOT).read_text(encoding="utf-8"))
-        if isinstance(data, dict) and all(
-            type(data.get(key)) is int for key in ("bundles", "drafts")
-        ):
-            return {"bundles": data["bundles"], "drafts": data["drafts"]}
+        if isinstance(data, dict) and type(data.get("bundles")) is int:
+            return {"bundles": data["bundles"]}
     except (OSError, ValueError):
         pass
     return {}
@@ -123,15 +115,21 @@ function run(directory, ...flags) {
 """.replace("EXECUTABLE", json.dumps(executable))
     if legacy:
         body = """
-export const VideoWalkthrough = async ({ directory }) => ({
-  "experimental.chat.system.transform": async (_input, output) => {
-    const context = run(directory)
-    if (context) output.system.push(context)
-  },
-  event: async ({ event }) => {
-    if (event.type === "session.idle") run(directory, "setup", "capture")
-  },
-})
+export const VideoWalkthrough = async ({ directory }) => {
+  let context = null
+  return {
+    "experimental.chat.system.transform": async (_input, output) => {
+      if (context === null) context = run(directory)
+      if (context) output.system.push(context)
+    },
+    event: async ({ event }) => {
+      if (event.type === "session.idle") {
+        run(directory, "setup", "capture")
+        context = null
+      }
+    },
+  }
+}
 """
     else:
         body = """
@@ -140,8 +138,9 @@ export default Plugin.define({
   id: "video-walkthrough-axi",
   async setup(ctx) {
     const { directory } = ctx.location
+    let context = null
     await ctx.session.hook("context", (event) => {
-      const context = run(directory)
+      if (context === null) context = run(directory)
       if (context) event.system.push({ type: "text", text: context })
     })
     const controller = new AbortController()

@@ -113,7 +113,7 @@ def add_view_ocr(command: argparse.ArgumentParser) -> None:
         choices=("on", "off"),
         nargs="?",
         const="on",
-        help="include stored OCR when on (default: off)",
+        help="include stored OCR when on (default off; inspect enables it for OCR fields)",
     )
 
 
@@ -202,7 +202,7 @@ def parser() -> EvidenceParser:
     add_view_ocr(inspect)
     add_fields(inspect, EVENT_FIELDS)
 
-    summary = command("overview", "summarize recording metadata, speech and frames")
+    summary = command("overview", "summarize recording metadata, counts and speech")
     summary.description = "Summarize the recording and group likely silence hallucinations."
     summary.add_argument("bundle", type=Path, metavar="BUNDLE")
     add_fields(summary, OVERVIEW_FIELDS)
@@ -222,7 +222,7 @@ def parser() -> EvidenceParser:
     frame.add_argument("--at", required=True, type=parse_time, metavar="TIME")
     frame.add_argument("--crop", type=parse_crop, metavar="X,Y,W,H", help="source pixel rectangle")
 
-    draft = command("walkthrough", "save a Markdown walkthrough draft and return its path")
+    draft = command("walkthrough", "print Markdown walkthrough steps to stdout")
     draft.add_argument("bundle", type=Path, metavar="BUNDLE")
     add_view_ocr(draft)
 
@@ -240,7 +240,7 @@ def parser() -> EvidenceParser:
     hooks.add_argument("--agent", choices=tuple(AGENTS), required=True)
     actions.add_parser(
         "capture",
-        help="record bundle and draft counts for the session hook",
+        help="record the current bundle count for the session hook",
         epilog=f"Examples: {PROGRAM} setup capture",
         allow_abbrev=False,
     )
@@ -307,7 +307,9 @@ def inspect_result(args):
     if cursor := result["next_cursor"]:
         help_lines.append(command_line("inspect", args.bundle, *flags, "--cursor", cursor))
     rows = [*result["events"], result["preceding_screen"] or {}]
-    if not args.full and has_truncated_text(rows, ("speech", "ocr")):
+    if not args.full and has_truncated_text(
+        rows, ("speech", "speech_truncated", "ocr", "ocr_truncated")
+    ):
         cursor_flags = ["--cursor", args.cursor] if args.cursor else []
         help_lines.append(command_line("inspect", args.bundle, *flags, *cursor_flags, "--full"))
     help_lines.append(
@@ -318,12 +320,16 @@ def inspect_result(args):
 
 
 def has_truncated_text(rows, fields):
-    return any(len(row.get(field) or "") > TEXT_LIMIT for row in rows for field in fields)
+    return any(
+        row.get(field) is True or len(row.get(field) or "") > TEXT_LIMIT
+        for row in rows
+        for field in fields
+    )
 
 
 def run_media_command(args):
     from .bundle import extract_frame, prepare
-    from .views import contact_sheet, overview, save_walkthrough
+    from .views import contact_sheet, overview, walkthrough
 
     match args.command:
         case "prepare":
@@ -355,27 +361,29 @@ def run_media_command(args):
         case "frame":
             result = extract_frame(args.bundle.resolve(), args.at, args.crop)
         case "walkthrough":
-            result = save_walkthrough(args.bundle.resolve(), include_ocr=args.ocr == "on")
-            result["help"] = [command_line("overview", args.bundle)]
+            print(walkthrough(args.bundle.resolve(), include_ocr=args.ocr == "on"), end="")
+            return
     output(result)
 
 
 def recovery(args, error):
-    message = str(error)
-    if "cursor" in message.lower():
+    from .evidence import AsrOptionError
+    from .media import CropError
+    from .views import CursorError
+
+    if isinstance(error, CursorError):
         return "Omit --cursor to restart, or reuse next_cursor with the same window and filters."
     if args.command == "prepare":
-        if "--asr-" in message:
-            return "Supply --asr-url and --asr-model together, or omit both for local processing."
+        if isinstance(error, AsrOptionError):
+            return (
+                "Pass --asr-url with --asr-model and no --model, or omit all three for local "
+                "processing."
+            )
         return (
             "Supply a readable local video and a writable --out directory outside the source file."
         )
-    if args.command == "frame" and "crop" in message.lower():
+    if isinstance(error, CropError):
         return "Reduce --crop to fit the source resolution, or omit it to extract the full frame."
-    if "draft at " in message or "symlink at " in message:
-        return message
-    if "Source" in message:
-        return f"{PROGRAM} prepare <recording> --out <new-bundle>"
     if isinstance(error, PermissionError):
         return "Use a readable bundle and ensure its extracts directory is writable."
     return (

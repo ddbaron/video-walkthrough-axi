@@ -24,6 +24,11 @@ from .remote_asr import (
     validate_remote_asr,
 )
 
+
+class AsrOptionError(EvidenceError):
+    """Conflicting or incomplete ASR backend options."""
+
+
 ASR_SETTINGS = {
     "sample_rate": 16000,
     "word_timestamps": True,
@@ -104,9 +109,9 @@ def _remote_asr_option(
     asr_model: str | None,
 ) -> RemoteASRConfig | None:
     if model is not None and (asr_url is not None or asr_model is not None):
-        raise EvidenceError("Use either --model DIR or --asr-url with --asr-model, not both.")
+        raise AsrOptionError("Use either --model DIR or --asr-url with --asr-model, not both.")
     if (asr_url is None) != (asr_model is None):
-        raise EvidenceError("Remote ASR requires both --asr-url and --asr-model.")
+        raise AsrOptionError("Remote ASR requires both --asr-url and --asr-model.")
     if asr_url is None or asr_model is None:
         return None
     return validate_remote_asr(asr_url, asr_model)
