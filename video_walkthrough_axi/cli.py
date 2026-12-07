@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import __version__
 from .hooks import AGENTS, PROGRAM, bundle_directories, last_session
-from .schema import EVENT_FIELDS, OVERVIEW_FIELDS, TEXT_LIMIT
+from .schema import DEFAULT_EVENT_FIELDS, EVENT_FIELDS, OVERVIEW_FIELDS, TEXT_LIMIT
 
 EXAMPLES = {
     "prepare": ("recording.mp4 --out bundle", "recording.mp4 --out bundle --ocr auto"),
@@ -117,7 +117,7 @@ def add_view_ocr(command: argparse.ArgumentParser) -> None:
     )
 
 
-def add_fields(command, choices):
+def add_fields(command, choices, default):
     def parse_fields(value):
         if value == "all":
             return choices
@@ -133,7 +133,7 @@ def add_fields(command, choices):
         "--fields",
         type=parse_fields,
         metavar="FIELD,...",
-        help=f"select {', '.join(choices)}, or all",
+        help=f"select {', '.join(choices)}, or all (default: {', '.join(default)})",
     )
     command.add_argument("--full", action="store_true", help="show complete text previews")
 
@@ -189,31 +189,48 @@ def parser() -> EvidenceParser:
     inspect.add_argument("bundle", type=Path, metavar="BUNDLE")
     inspect.add_argument("--from", dest="begin", required=True, type=parse_time, metavar="TIME")
     inspect.add_argument("--to", dest="end", required=True, type=parse_time, metavar="TIME")
-    inspect.add_argument("--limit", type=parse_limit, default=20, help="events per page (1–100)")
+    inspect.add_argument(
+        "--limit",
+        type=parse_limit,
+        default=20,
+        help="events per page, 1–100 (default: 20)",
+    )
     inspect.add_argument("--cursor", help="continue using the same window and filters")
-    inspect.add_argument("--kind", choices=("frame", "speech"), help="return only this event kind")
+    inspect.add_argument(
+        "--kind",
+        choices=("frame", "speech"),
+        help="return only this event kind (default: all kinds)",
+    )
     inspect.add_argument(
         "--min-delta",
         type=parse_delta,
         metavar="FRACTION",
         default=0.0,
-        help="minimum fraction of changed screen pixels for frame events (0–1)",
+        help="minimum fraction of changed screen pixels for frame events, 0–1 (default: 0)",
     )
     add_view_ocr(inspect)
-    add_fields(inspect, EVENT_FIELDS)
+    add_fields(inspect, EVENT_FIELDS, DEFAULT_EVENT_FIELDS)
 
     summary = command("overview", "summarize recording metadata, counts and speech")
     summary.description = "Summarize the recording and group likely silence hallucinations."
     summary.add_argument("bundle", type=Path, metavar="BUNDLE")
-    add_fields(summary, OVERVIEW_FIELDS)
+    add_fields(summary, OVERVIEW_FIELDS, OVERVIEW_FIELDS[:-1])
 
     sheets = command("contact-sheet", "save labeled thumbnail grids under bundle extracts")
     sheets.add_argument("bundle", type=Path, metavar="BUNDLE")
     sheets.add_argument(
-        "--from", dest="begin", type=parse_time, metavar="TIME", help="first screen time to include"
+        "--from",
+        dest="begin",
+        type=parse_time,
+        metavar="TIME",
+        help="first screen time to include (default: whole bundle)",
     )
     sheets.add_argument(
-        "--to", dest="end", type=parse_time, metavar="TIME", help="last screen time to include"
+        "--to",
+        dest="end",
+        type=parse_time,
+        metavar="TIME",
+        help="last screen time to include (default: whole bundle)",
     )
 
     frame = command("frame", "extract a native screenshot from the original source")

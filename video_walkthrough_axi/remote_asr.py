@@ -22,13 +22,13 @@ REMOTE_RESPONSE_FORMAT = "verbose_json"
 REMOTE_TIMEOUT_SECONDS = 120
 SEGMENT_PAUSE_SECONDS = 0.8
 
-ASR_URL_GUIDANCE = "Fix --asr-url and --asr-model, or omit both for local processing."
+ASR_URL_GUIDANCE = "Fix --asr-url and --asr-model, or use --model DIR alone for local processing."
 ASR_HOST_GUIDANCE = (
     "Use a loopback, private, or tailnet --asr-url host that resolves to a private address."
 )
 ASR_SERVER_GUIDANCE = (
-    "Check that the ASR server returns OpenAI-compatible responses, or omit --asr-url for "
-    "local processing."
+    "Check that the ASR server is running and returns OpenAI-compatible responses, or use "
+    "--model DIR alone for local processing."
 )
 
 _ALLOWED_V4 = (

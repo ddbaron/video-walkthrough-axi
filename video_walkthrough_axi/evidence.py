@@ -28,7 +28,8 @@ ASR_MODEL_GUIDANCE = (
     "Pass --model DIR with a local MLX Whisper model, or --asr-url URL with --asr-model NAME."
 )
 ASR_OPTION_GUIDANCE = (
-    "Pass --asr-url with --asr-model and no --model, or omit all three for local processing."
+    "Use --model DIR alone for local processing, or --asr-url URL with --asr-model NAME "
+    "alone for remote."
 )
 
 ASR_SETTINGS = {
@@ -101,8 +102,8 @@ def _local_asr_config(
     except PackageNotFoundError as error:
         raise AsrError(
             "Install video-walkthrough-axi[mlx] on Apple Silicon.",
-            "Install video-walkthrough-axi[mlx] on Apple Silicon, or pass --asr-url with "
-            "--asr-model.",
+            "Install video-walkthrough-axi[mlx] on Apple Silicon, or drop --model and pass "
+            "both --asr-url and --asr-model.",
         ) from error
     return ASR_SETTINGS, {
         "name": "mlx-whisper",
@@ -338,8 +339,8 @@ def transcribe(
         except (ImportError, OSError, RuntimeError, ValueError) as error:
             raise AsrError(
                 f"Local MLX Whisper failed: {error}",
-                "Check the local MLX Whisper model and installation, or pass --asr-url with "
-                "--asr-model.",
+                "Check the local MLX Whisper model and installation, or drop --model and pass "
+                "both --asr-url and --asr-model.",
             ) from error
     segments = normalized_speech(raw, pcm)
     return {

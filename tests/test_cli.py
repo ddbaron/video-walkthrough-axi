@@ -45,6 +45,12 @@ def test_help_and_usage():
     assert "walkthrough" in cli("--help")
     for command in ("prepare", "inspect", "overview", "contact-sheet", "frame", "walkthrough"):
         assert "Examples:" in cli(command, "--help")
+    inspect_help = " ".join(cli("inspect", "--help").split())
+    assert "default: kind, time, path, speech" in inspect_help
+    assert "default: 20" in inspect_help
+    assert "default: 0)" in inspect_help
+    overview_help = " ".join(cli("overview", "--help").split())
+    assert "default: media, flags, counts, transcript, speech" in overview_help
     for option in ("--version", "-v", "-V"):
         assert cli(option) == "0.1.1\n"
     assert "help" in toon("inspect", "bundle", "--from", "-1", "--to", "4", code=2)

@@ -151,7 +151,7 @@ def test_error_guidance(demo, tmp_path):
         "whisper",
         code=1,
     )
-    assert "no --model" in conflict["help"]
+    assert "--model DIR alone" in conflict["help"]
 
     crop = toon("frame", bundle, "--at", 0, "--crop", "0,0,100000,10", code=1)
     assert "--crop" in crop["help"] and "Reduce" in crop["help"]
@@ -191,7 +191,21 @@ def test_asr_error_guidance(demo, tmp_path):
         "whisper",
         code=1,
     )
-    assert "--asr-url" in invalid_url["help"]
+    assert "--model DIR" in invalid_url["help"]
+
+    offline_server = toon(
+        "prepare",
+        narrated,
+        "--out",
+        tmp_path / "offline-server",
+        "--asr-url",
+        "http://127.0.0.1:1/v1",
+        "--asr-model",
+        "whisper",
+        code=1,
+    )
+    assert "running" in offline_server["help"]
+    assert "--model DIR" in offline_server["help"]
 
     public_host = toon(
         "prepare",
