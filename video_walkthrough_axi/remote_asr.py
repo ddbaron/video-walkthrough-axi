@@ -1,8 +1,10 @@
 """Opt-in remote OpenAI-compatible HTTP speech-to-text client."""
 
+import http.client
 import io
 import ipaddress
 import json
+import math
 import socket
 import urllib.error
 import urllib.parse
@@ -159,10 +161,18 @@ def post_transcription(
         with opener.open(request, timeout=timeout) as response:
             raw_body = response.read()
     except urllib.error.HTTPError as error:
-        detail = error.read(300).decode("utf-8", errors="replace").strip()
+        try:
+            detail = error.read(300).decode("utf-8", errors="replace").strip()
+        except (http.client.HTTPException, OSError):
+            detail = ""
         suffix = f": {detail}" if detail else ""
         raise EvidenceError(f"Remote ASR HTTP {error.code}{suffix}") from error
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
+    except (
+        urllib.error.URLError,
+        TimeoutError,
+        OSError,
+        http.client.HTTPException,
+    ) as error:
         reason = getattr(error, "reason", error)
         raise EvidenceError(f"Remote ASR request failed: {reason}") from error
     try:
@@ -172,6 +182,18 @@ def post_transcription(
     if not isinstance(payload, dict):
         raise EvidenceError("Remote ASR returned an unexpected response payload.")
     return payload
+
+
+def _finite_float(value: object, field: str) -> float | None:
+    if value is None:
+        return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError) as error:
+        raise EvidenceError(f"Remote ASR returned a non-numeric {field}.") from error
+    if not math.isfinite(numeric):
+        raise EvidenceError(f"Remote ASR returned a non-finite {field}.")
+    return numeric
 
 
 def _bound_shift(value: object, offset: float, chunk_duration: float) -> float:
@@ -193,9 +215,9 @@ def _shift_words(raw_words: object, offset: float, chunk_duration: float) -> lis
         end = _bound_shift(item["end"], offset, chunk_duration)
         if end < start or not str(item["word"]).strip():
             continue
-        prob = item.get("probability")
+        prob = _finite_float(item.get("probability"), "word probability")
         if prob is None:
-            prob = item.get("conf")
+            prob = _finite_float(item.get("conf"), "word confidence")
         shifted.append({"word": str(item["word"]), "start": start, "end": end, "probability": prob})
     shifted.sort(key=lambda w: (w["start"], w["end"]))
     return shifted
@@ -251,6 +273,19 @@ def _attach_words(segments: list[dict], words: list[dict]) -> None:
         target["words"].append(word)
 
 
+def _finalize_segments(segments: list[dict]) -> list[dict]:
+    for segment in segments:
+        words = segment["words"]
+        if words and segment["end"] <= segment["start"]:
+            segment["start"] = words[0]["start"]
+            segment["end"] = words[-1]["end"]
+        if not segment["text"].strip() and words:
+            segment["text"] = " ".join(
+                word["word"].strip() for word in words if word["word"].strip()
+            )
+    return segments
+
+
 def _chunk_segments(payload: dict, offset: float, chunk_duration: float) -> list[dict]:
     raw_segments = payload.get("segments") or []
     raw_words = payload.get("words") or []
@@ -263,8 +298,8 @@ def _chunk_segments(payload: dict, offset: float, chunk_duration: float) -> list
             raise EvidenceError("Remote ASR returned a malformed segment entry.")
         return _split_words_into_segments(
             shifted_words,
-            avg_logprob=single.get("avg_logprob"),
-            no_speech_prob=single.get("no_speech_prob"),
+            avg_logprob=_finite_float(single.get("avg_logprob"), "avg_logprob"),
+            no_speech_prob=_finite_float(single.get("no_speech_prob"), "no_speech_prob"),
         )
     if raw_segments:
         segments = []
@@ -280,13 +315,13 @@ def _chunk_segments(payload: dict, offset: float, chunk_duration: float) -> list
                     "end": _bound_shift(seg["end"], offset, chunk_duration),
                     "text": str(seg.get("text", "")),
                     "words": nested,
-                    "avg_logprob": seg.get("avg_logprob"),
-                    "no_speech_prob": seg.get("no_speech_prob"),
+                    "avg_logprob": _finite_float(seg.get("avg_logprob"), "avg_logprob"),
+                    "no_speech_prob": _finite_float(seg.get("no_speech_prob"), "no_speech_prob"),
                 }
             )
         if shifted_words and not has_nested:
             _attach_words(segments, shifted_words)
-        return segments
+        return _finalize_segments(segments)
     text = str(payload.get("text", "")).strip()
     if not text:
         return []

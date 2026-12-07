@@ -376,6 +376,25 @@ def test_remote_asr_fails_fast_without_fallback(demo, tmp_path, monkeypatch):
             )
     assert not (bundle / "manifest.json").exists()
 
+    def handle_truncated(path, body, index):
+        return (
+            200,
+            {"Content-Type": "application/json", "Content-Length": "4096"},
+            b'{"language": "en"',
+        )
+
+    with _MockSTTServer(handle_truncated) as server:
+        with pytest.raises(EvidenceError, match="Remote ASR request failed"):
+            bundles.prepare(
+                narrated,
+                bundle,
+                None,
+                "off",
+                asr_url=server.base_url,
+                asr_model="tdt-0.6b-v3-f16",
+            )
+    assert not (bundle / "manifest.json").exists()
+
 
 def test_multi_segment_attaches_top_level_words_and_quiet_high_conf_stays_visible():
     pcm = np.full(16000 * 3, 20, dtype="<i2")  # quiet audio (< -42 dBFS)
@@ -402,3 +421,92 @@ def test_multi_segment_attaches_top_level_words_and_quiet_high_conf_stays_visibl
         assert seg["no_speech_probability"] is None
         assert seg["flags"] == ["quiet-audio"]
 
+
+def test_multi_segment_blank_text_keeps_top_level_words():
+    pcm = np.full(16000 * 3, 5000, dtype="<i2")
+    payload = {
+        "language": "en",
+        "segments": [
+            {"start": 0.0, "end": 1.2},
+            {"start": 1.5, "end": 2.8},
+        ],
+        "words": [
+            {"word": "Open", "start": 0.1, "end": 0.5, "conf": 0.95},
+            {"word": "menu", "start": 0.6, "end": 1.0, "conf": 0.92},
+            {"word": "Save", "start": 1.6, "end": 2.0, "conf": 0.94},
+            {"word": "form", "start": 2.1, "end": 2.6, "conf": 0.96},
+        ],
+    }
+    segments = remote_asr._chunk_segments(payload, offset=0.0, chunk_duration=3.0)
+    assert [seg["text"] for seg in segments] == ["Open menu", "Save form"]
+    normalized = evidence.normalized_speech({"segments": segments}, pcm)
+    assert [seg["text"] for seg in normalized] == ["Open menu", "Save form"]
+    assert [word["text"] for word in normalized[0]["words"]] == ["Open", "menu"]
+    assert [word["text"] for word in normalized[1]["words"]] == ["Save", "form"]
+
+
+def test_zero_length_segment_keeps_attached_words():
+    pcm = np.full(16000 * 3, 5000, dtype="<i2")
+    payload = {
+        "segments": [
+            {"start": 1.0, "end": 1.0},
+            {"start": 2.0, "end": 3.0, "text": "Next"},
+        ],
+        "words": [{"word": "Open", "start": 1.0, "end": 1.4, "conf": 0.9}],
+    }
+    segments = remote_asr._chunk_segments(payload, offset=0.0, chunk_duration=3.0)
+    assert segments[0]["text"] == "Open"
+    assert segments[0]["start"] == pytest.approx(1.0)
+    assert segments[0]["end"] == pytest.approx(1.4)
+    normalized = evidence.normalized_speech({"segments": segments}, pcm)
+    assert [seg["text"] for seg in normalized] == ["Open", "Next"]
+
+
+@pytest.mark.parametrize(
+    ("payload", "field"),
+    [
+        (
+            {
+                "segments": [{"start": 0.0, "end": 1.0, "text": "Hi"}],
+                "words": [{"word": "Hi", "start": 0.1, "end": 0.4, "conf": "high"}],
+            },
+            "word confidence",
+        ),
+        (
+            {
+                "segments": [{"start": 0.0, "end": 1.0, "text": "Hi"}],
+                "words": [{"word": "Hi", "start": 0.1, "end": 0.4, "probability": "high"}],
+            },
+            "word probability",
+        ),
+        (
+            {
+                "segments": [
+                    {"start": 0.0, "end": 1.0, "text": "Hi", "avg_logprob": "n/a"},
+                    {"start": 1.0, "end": 2.0, "text": "There"},
+                ],
+                "words": [{"word": "Hi", "start": 0.1, "end": 0.4, "conf": 0.9}],
+            },
+            "avg_logprob",
+        ),
+    ],
+)
+def test_malformed_remote_numeric_fields_fail_fast(payload, field):
+    with pytest.raises(EvidenceError, match=field):
+        remote_asr._chunk_segments(payload, offset=0.0, chunk_duration=2.0)
+
+
+def test_non_finite_remote_confidence_fails_fast():
+    pcm = np.full(16000, 5000, dtype="<i2")
+
+    def handle(path, body, index):
+        payload = {
+            "segments": [{"start": 0.0, "end": 1.0, "text": "Hi"}],
+            "words": [{"word": "Hi", "start": 0.1, "end": 0.4, "conf": float("nan")}],
+        }
+        return 200, {"Content-Type": "application/json"}, json.dumps(payload).encode()
+
+    with _MockSTTServer(handle) as server:
+        config = remote_asr.RemoteASRConfig(server.base_url, "tdt-0.6b-v3-f16")
+        with pytest.raises(EvidenceError, match="word confidence"):
+            remote_asr.transcribe_remote(pcm, 16000, config)
