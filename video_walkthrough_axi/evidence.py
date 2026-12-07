@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .media import EvidenceError, device_signature, digest, run
+from .media import AsrError, EvidenceError, device_signature, digest, run
 from .remote_asr import (
     REMOTE_CHUNK_SECONDS,
     REMOTE_RESPONSE_FORMAT,
@@ -24,10 +24,12 @@ from .remote_asr import (
     validate_remote_asr,
 )
 
-
-class AsrOptionError(EvidenceError):
-    """Conflicting or incomplete ASR backend options."""
-
+ASR_MODEL_GUIDANCE = (
+    "Pass --model DIR with a local MLX Whisper model, or --asr-url URL with --asr-model NAME."
+)
+ASR_OPTION_GUIDANCE = (
+    "Pass --asr-url with --asr-model and no --model, or omit all three for local processing."
+)
 
 ASR_SETTINGS = {
     "sample_rate": 16000,
@@ -79,18 +81,29 @@ def _local_asr_config(
     inputs: dict[str, BackendInput],
 ) -> tuple[dict, dict]:
     if model is None or not (model / "config.json").is_file():
-        raise EvidenceError("Audio requires --model DIR or --asr-url URL with --asr-model NAME.")
+        raise AsrError(
+            "Audio requires --model DIR or --asr-url URL with --asr-model NAME.",
+            ASR_MODEL_GUIDANCE,
+        )
     weights = next(
         (model / f for f in ("weights.safetensors", "weights.npz") if (model / f).is_file()),
         None,
     )
     if weights is None:
-        raise EvidenceError("The model directory needs weights.safetensors or weights.npz.")
+        raise AsrError(
+            "The model directory needs weights.safetensors or weights.npz.",
+            "Point --model at a directory containing config.json and weights.safetensors or "
+            "weights.npz.",
+        )
     try:
         mlx_whisper = version("mlx-whisper")
         mlx = version("mlx")
     except PackageNotFoundError as error:
-        raise EvidenceError("Install video-walkthrough-axi[mlx] on Apple Silicon.") from error
+        raise AsrError(
+            "Install video-walkthrough-axi[mlx] on Apple Silicon.",
+            "Install video-walkthrough-axi[mlx] on Apple Silicon, or pass --asr-url with "
+            "--asr-model.",
+        ) from error
     return ASR_SETTINGS, {
         "name": "mlx-whisper",
         "version": mlx_whisper,
@@ -109,9 +122,15 @@ def _remote_asr_option(
     asr_model: str | None,
 ) -> RemoteASRConfig | None:
     if model is not None and (asr_url is not None or asr_model is not None):
-        raise AsrOptionError("Use either --model DIR or --asr-url with --asr-model, not both.")
+        raise AsrError(
+            "Use either --model DIR or --asr-url with --asr-model, not both.",
+            ASR_OPTION_GUIDANCE,
+        )
     if (asr_url is None) != (asr_model is None):
-        raise AsrOptionError("Remote ASR requires both --asr-url and --asr-model.")
+        raise AsrError(
+            "Remote ASR requires both --asr-url and --asr-model.",
+            ASR_OPTION_GUIDANCE,
+        )
     if asr_url is None or asr_model is None:
         return None
     return validate_remote_asr(asr_url, asr_model)
@@ -317,7 +336,11 @@ def transcribe(
                     verbose=None,
                 )
         except (ImportError, OSError, RuntimeError, ValueError) as error:
-            raise EvidenceError(f"Local MLX Whisper failed: {error}") from error
+            raise AsrError(
+                f"Local MLX Whisper failed: {error}",
+                "Check the local MLX Whisper model and installation, or pass --asr-url with "
+                "--asr-model.",
+            ) from error
     segments = normalized_speech(raw, pcm)
     return {
         "language": raw.get("language"),

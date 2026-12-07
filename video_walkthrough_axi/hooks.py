@@ -147,7 +147,10 @@ export default Plugin.define({
     void (async () => {
       const events = ctx.event.subscribe({ types: ["session.idle"], signal: controller.signal })
       for await (const event of events) {
-        if (event.type === "session.idle") run(directory, "setup", "capture")
+        if (event.type === "session.idle") {
+          run(directory, "setup", "capture")
+          context = null
+        }
       }
     })().catch(() => {})
     return () => controller.abort()

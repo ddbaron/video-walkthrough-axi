@@ -292,13 +292,14 @@ def inspect_result(args):
         fields=args.fields,
         full=args.full,
     )
-    flags = ["--from", args.begin, "--to", args.end, "--limit", args.limit]
+    base = ["--from", args.begin, "--to", args.end, "--limit", args.limit]
     if args.kind:
-        flags += ["--kind", args.kind]
+        base += ["--kind", args.kind]
     if args.min_delta:
-        flags += ["--min-delta", args.min_delta]
+        base += ["--min-delta", args.min_delta]
     if args.ocr is not None:
-        flags += ["--ocr", args.ocr]
+        base += ["--ocr", args.ocr]
+    flags = [*base]
     if args.fields:
         flags += ["--fields", ",".join(args.fields)]
     if args.full:
@@ -307,11 +308,20 @@ def inspect_result(args):
     if cursor := result["next_cursor"]:
         help_lines.append(command_line("inspect", args.bundle, *flags, "--cursor", cursor))
     rows = [*result["events"], result["preceding_screen"] or {}]
-    if not args.full and has_truncated_text(
-        rows, ("speech", "speech_truncated", "ocr", "ocr_truncated")
-    ):
+    truncated = [
+        text
+        for text, marker in (("speech", "speech_truncated"), ("ocr", "ocr_truncated"))
+        if has_truncated_text(rows, (text, marker))
+    ]
+    if not args.full and truncated:
+        full_flags = [*base]
+        if args.fields:
+            full_fields = tuple(dict.fromkeys([*args.fields, *truncated]))
+            full_flags += ["--fields", ",".join(full_fields)]
         cursor_flags = ["--cursor", args.cursor] if args.cursor else []
-        help_lines.append(command_line("inspect", args.bundle, *flags, *cursor_flags, "--full"))
+        help_lines.append(
+            command_line("inspect", args.bundle, *full_flags, *cursor_flags, "--full")
+        )
     help_lines.append(
         command_line("contact-sheet", args.bundle, "--from", args.begin, "--to", args.end)
     )
@@ -367,18 +377,14 @@ def run_media_command(args):
 
 
 def recovery(args, error):
-    from .evidence import AsrOptionError
-    from .media import CropError
+    from .media import AsrError, CropError
     from .views import CursorError
 
     if isinstance(error, CursorError):
         return "Omit --cursor to restart, or reuse next_cursor with the same window and filters."
+    if isinstance(error, AsrError):
+        return error.guidance
     if args.command == "prepare":
-        if isinstance(error, AsrOptionError):
-            return (
-                "Pass --asr-url with --asr-model and no --model, or omit all three for local "
-                "processing."
-            )
         return (
             "Supply a readable local video and a writable --out directory outside the source file."
         )

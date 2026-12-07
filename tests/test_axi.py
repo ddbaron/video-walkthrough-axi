@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import shlex
 import shutil
@@ -12,6 +13,33 @@ from video_walkthrough_axi import bundle as bundles
 from video_walkthrough_axi.hooks import AGENTS, MARKER, SNAPSHOT, install
 
 NODE = shutil.which("node")
+
+
+def add_audio(source, destination):
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            str(source),
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=16000:duration=1.5",
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "pcm_s16le",
+            str(destination),
+        ],
+        check=True,
+    )
 
 
 def test_home_and_walkthrough(demo, tmp_path):
@@ -49,7 +77,10 @@ def test_full_previews_and_pagination(demo, tmp_path, monkeypatch):
     assert page["events"][0]["speech"].endswith("(truncated, 601 chars total)")
     marker = toon(*args, "--fields", "speech_truncated")
     assert marker["events"] == [{"speech_truncated": True}]
-    assert any("--full" in hint for hint in marker["help"])
+    hint = next(hint for hint in marker["help"] if "--full" in hint)
+    assert toon(*shlex.split(hint)[1:])["events"] == [
+        {"speech_truncated": False, "speech": long_text}
+    ]
     next_args = shlex.split(page["help"][0])[1:]
     full_args = shlex.split(page["help"][1])[1:]
     next_page = toon(*next_args)
@@ -60,6 +91,37 @@ def test_full_previews_and_pagination(demo, tmp_path, monkeypatch):
     overview = toon("overview", bundle, "--fields", "speech")
     assert overview["speech"][0]["text"] == page["events"][0]["speech"]
     assert toon(*shlex.split(overview["help"][0])[1:])["speech"][0]["text"] == long_text
+
+
+def test_ocr_truncation_hint(demo, tmp_path, monkeypatch):
+    source, _ = demo
+    bundle = tmp_path / "ocr preview"
+    long_text = "W" * 601
+    settings = {
+        "asr": None,
+        "ocr": {"page_segmentation": 11, "language": "eng"},
+        "ocr_request": "auto",
+    }
+    backends = {
+        "asr": None,
+        "ocr": {"name": "tesseract", "version": "test", "language_sha256": "0"},
+    }
+    monkeypatch.setattr(bundles, "backend_config", lambda *_, **__: (settings, backends, {}))
+    monkeypatch.setattr(
+        bundles,
+        "screen_text",
+        lambda paths, _: [{"text": long_text, "words": [], "flags": []} for _ in paths],
+    )
+    bundles.prepare(source, bundle, None, "auto")
+
+    args = ("inspect", bundle, "--from", 0, "--to", 20, "--limit", 100)
+    marker = toon(*args, "--fields", "kind,ocr_truncated")
+    frames = [event for event in marker["events"] if event["kind"] == "frame"]
+    assert frames and all(event["ocr_truncated"] is True for event in frames)
+    hint = next(hint for hint in marker["help"] if "--full" in hint)
+    expanded = toon(*shlex.split(hint)[1:])
+    assert all(event["ocr"] == long_text for event in expanded["events"])
+    assert all(event["ocr_truncated"] is False for event in expanded["events"])
 
 
 def test_error_guidance(demo, tmp_path):
@@ -93,6 +155,56 @@ def test_error_guidance(demo, tmp_path):
 
     crop = toon("frame", bundle, "--at", 0, "--crop", "0,0,100000,10", code=1)
     assert "--crop" in crop["help"] and "Reduce" in crop["help"]
+
+
+def test_asr_error_guidance(demo, tmp_path):
+    source, _ = demo
+    narrated = tmp_path / "narrated.mkv"
+    add_audio(source, narrated)
+
+    missing_model = toon("prepare", narrated, "--out", tmp_path / "no-model", code=1)
+    assert "--model" in missing_model["help"] and "--asr-url" in missing_model["help"]
+
+    model = tmp_path / "model"
+    model.mkdir()
+    (model / "config.json").write_text("{}")
+    missing_weights = toon(
+        "prepare", narrated, "--out", tmp_path / "no-weights", "--model", model, code=1
+    )
+    assert "weights.safetensors" in missing_weights["help"]
+
+    if importlib.util.find_spec("mlx_whisper") is None:
+        (model / "weights.safetensors").write_bytes(b"")
+        missing_mlx = toon(
+            "prepare", narrated, "--out", tmp_path / "no-mlx", "--model", model, code=1
+        )
+        assert "mlx" in missing_mlx["help"]
+
+    invalid_url = toon(
+        "prepare",
+        narrated,
+        "--out",
+        tmp_path / "invalid-url",
+        "--asr-url",
+        "ftp://127.0.0.1/v1",
+        "--asr-model",
+        "whisper",
+        code=1,
+    )
+    assert "--asr-url" in invalid_url["help"]
+
+    public_host = toon(
+        "prepare",
+        narrated,
+        "--out",
+        tmp_path / "public-host",
+        "--asr-url",
+        "http://8.8.8.8/v1",
+        "--asr-model",
+        "whisper",
+        code=1,
+    )
+    assert "loopback" in public_host["help"]
 
 
 def test_help_and_versions_do_not_load_media():
@@ -160,7 +272,8 @@ import { pathToFileURL } from "node:url"
 
 const [pluginPath, mode, logPath] = process.argv.slice(2)
 
-async function* idles(signal) {
+async function* idles(start, signal) {
+  await start
   yield { type: "session.idle" }
   if (!signal.aborted) {
     await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))
@@ -197,19 +310,24 @@ if (mode === "opencode-v1") {
 } else {
   const { default: spec } = await import(pathToFileURL(pluginPath))
   const hooks = {}
+  let release
+  const start = new Promise((resolve) => { release = resolve })
   const ctx = {
     location: { directory: process.cwd() },
     session: { hook: async (name, handler) => { hooks[name] = handler } },
-    event: { subscribe: ({ signal }) => idles(signal) },
+    event: { subscribe: ({ signal }) => idles(start, signal) },
   }
   const dispose = await spec.setup(ctx)
   const first = { system: [] }
   await hooks.context(first)
   const second = { system: [] }
   await hooks.context(second)
+  release()
   await waitForCapture()
+  const third = { system: [] }
+  await hooks.context(third)
   dispose()
-  console.log(JSON.stringify({ first: first.system, second: second.system }))
+  console.log(JSON.stringify({ first: first.system, second: second.system, third: third.system }))
 }
 """
 
@@ -225,7 +343,8 @@ def test_opencode_plugin_session_lifecycle(agent, tmp_path, monkeypatch):
         "with open(LOG, 'a', encoding='utf-8') as stream:\n"
         "    stream.write(json.dumps(sys.argv[1:]) + '\\n')\n"
         "if sys.argv[1:] != ['setup', 'capture']:\n"
-        "    print('HOME-VIEW')\n"
+        "    seen = [line for line in open(LOG, encoding='utf-8') if 'capture' not in line]\n"
+        "    print('HOME-VIEW', len(seen))\n"
     )
     monkeypatch.setattr(
         "video_walkthrough_axi.hooks.executable_args", lambda: [sys.executable, str(fake)]
@@ -252,11 +371,11 @@ def test_opencode_plugin_session_lifecycle(agent, tmp_path, monkeypatch):
     assert result.returncode == 0, result.stdout + result.stderr
     observed = json.loads(result.stdout)
     calls = [json.loads(line) for line in log.read_text().splitlines()]
-    assert [call for call in calls if call != ["setup", "capture"]] == [[]] * (
-        2 if agent == "opencode-v1" else 1
-    )
-    assert ["setup", "capture"] in calls
-    home = ["HOME-VIEW"] if agent == "opencode-v1" else [{"type": "text", "text": "HOME-VIEW"}]
-    assert observed["first"] == home and observed["second"] == home
-    if agent == "opencode-v1":
-        assert observed["third"] == home
+    assert calls == [[], ["setup", "capture"], []]
+
+    def entry(text):
+        return [text] if agent == "opencode-v1" else [{"type": "text", "text": text}]
+
+    assert observed["first"] == entry("HOME-VIEW 1")
+    assert observed["second"] == entry("HOME-VIEW 1")
+    assert observed["third"] == entry("HOME-VIEW 2")

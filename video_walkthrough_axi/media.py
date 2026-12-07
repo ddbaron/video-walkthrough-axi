@@ -22,6 +22,14 @@ class CropError(EvidenceError):
     """A crop rectangle that does not fit the decoded frame."""
 
 
+class AsrError(EvidenceError):
+    """An ASR backend failure with corrective guidance."""
+
+    def __init__(self, message: str, guidance: str) -> None:
+        super().__init__(message)
+        self.guidance = guidance
+
+
 def device_signature(path: Path | int) -> tuple:
     info = os.stat(path)
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
