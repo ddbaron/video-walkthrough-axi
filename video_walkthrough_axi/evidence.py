@@ -16,6 +16,13 @@ from pathlib import Path
 import numpy as np
 
 from .media import EvidenceError, device_signature, digest, run
+from .remote_asr import (
+    REMOTE_CHUNK_SECONDS,
+    REMOTE_RESPONSE_FORMAT,
+    RemoteASRConfig,
+    transcribe_remote,
+    validate_remote_asr,
+)
 
 ASR_SETTINGS = {
     "sample_rate": 16000,
@@ -26,6 +33,15 @@ ASR_SETTINGS = {
     "low_logprob": -0.8,
     "no_speech_probability": 0.6,
     "low_word_probability": 0.35,
+}
+REMOTE_ASR_SETTINGS = {
+    "sample_rate": ASR_SETTINGS["sample_rate"],
+    "word_timestamps": True,
+    "chunk_seconds": REMOTE_CHUNK_SECONDS,
+    "response_format": REMOTE_RESPONSE_FORMAT,
+    "quiet_dbfs": ASR_SETTINGS["quiet_dbfs"],
+    "quiet_word_min_seconds": ASR_SETTINGS["quiet_word_min_seconds"],
+    "low_word_probability": ASR_SETTINGS["low_word_probability"],
 }
 OCR_SETTINGS = {"page_segmentation": 11, "language": "eng"}
 
@@ -53,39 +69,70 @@ def snapshot_inputs(directory: Path, inputs: dict[str, BackendInput]) -> None:
             raise EvidenceError("Speech or OCR backend inputs changed during processing.")
 
 
+def _local_asr_config(
+    model: Path | None,
+    inputs: dict[str, BackendInput],
+) -> tuple[dict, dict]:
+    if model is None or not (model / "config.json").is_file():
+        raise EvidenceError("Audio requires --model DIR or --asr-url URL with --asr-model NAME.")
+    weights = next(
+        (model / f for f in ("weights.safetensors", "weights.npz") if (model / f).is_file()),
+        None,
+    )
+    if weights is None:
+        raise EvidenceError("The model directory needs weights.safetensors or weights.npz.")
+    try:
+        mlx_whisper = version("mlx-whisper")
+        mlx = version("mlx")
+    except PackageNotFoundError as error:
+        raise EvidenceError("Install video-walkthrough-axi[mlx] on Apple Silicon.") from error
+    return ASR_SETTINGS, {
+        "name": "mlx-whisper",
+        "version": mlx_whisper,
+        "mlx_version": mlx,
+        "model": {
+            "config_sha256": fingerprint(model / "config.json", inputs),
+            "weights_file": weights.name,
+            "weights_sha256": fingerprint(weights, inputs),
+        },
+    }
+
+
+def _remote_asr_option(
+    model: Path | None,
+    asr_url: str | None,
+    asr_model: str | None,
+) -> RemoteASRConfig | None:
+    if model is not None and (asr_url is not None or asr_model is not None):
+        raise EvidenceError("Use either --model DIR or --asr-url with --asr-model, not both.")
+    if (asr_url is None) != (asr_model is None):
+        raise EvidenceError("Remote ASR requires both --asr-url and --asr-model.")
+    if asr_url is None or asr_model is None:
+        return None
+    return validate_remote_asr(asr_url, asr_model)
+
+
 def backend_config(
     media: dict,
     model: Path | None,
     ocr: str,
+    asr_url: str | None = None,
+    asr_model: str | None = None,
 ) -> tuple[dict, dict, dict[str, BackendInput]]:
+    remote = _remote_asr_option(model, asr_url, asr_model)
     settings = {"asr": None, "ocr": None}
     backends = {"asr": None, "ocr": None}
     inputs = {}
     if len(media["streams"]) > 1:
-        if model is None or not (model / "config.json").is_file():
-            raise EvidenceError("Audio requires --model DIR.")
-        weights = next(
-            (model / f for f in ("weights.safetensors", "weights.npz") if (model / f).is_file()),
-            None,
-        )
-        if weights is None:
-            raise EvidenceError("The model directory needs weights.safetensors or weights.npz.")
-        try:
-            mlx_whisper = version("mlx-whisper")
-            mlx = version("mlx")
-        except PackageNotFoundError as error:
-            raise EvidenceError("Install video-walkthrough-axi[mlx] on Apple Silicon.") from error
-        settings["asr"] = ASR_SETTINGS
-        backends["asr"] = {
-            "name": "mlx-whisper",
-            "version": mlx_whisper,
-            "mlx_version": mlx,
-            "model": {
-                "config_sha256": fingerprint(model / "config.json", inputs),
-                "weights_file": weights.name,
-                "weights_sha256": fingerprint(weights, inputs),
-            },
-        }
+        if remote is not None:
+            settings["asr"] = REMOTE_ASR_SETTINGS
+            backends["asr"] = {
+                "name": "openai-compatible-http",
+                "base_url": remote.base_url,
+                "model": remote.model,
+            }
+        else:
+            settings["asr"], backends["asr"] = _local_asr_config(model, inputs)
     if ocr == "auto" and shutil.which("tesseract"):
         traineddata = tesseract_language_file()
         if traineddata is not None and traineddata.is_file():
@@ -143,7 +190,12 @@ def audio_pcm(source: Path, media: dict, wav: Path) -> np.ndarray:
         return np.frombuffer(stream.readframes(stream.getnframes()), dtype="<i2")
 
 
-def _speech_flags(words: list[dict], dbfs: float, logprob: float, no_speech: float) -> list[str]:
+def _speech_flags(
+    words: list[dict],
+    dbfs: float,
+    logprob: float | None,
+    no_speech: float | None,
+) -> list[str]:
     quiet = ASR_SETTINGS["quiet_dbfs"]
     quiet_words = [
         w["end"] - w["start"] >= ASR_SETTINGS["quiet_word_min_seconds"] and w["rms_dbfs"] < quiet
@@ -152,15 +204,25 @@ def _speech_flags(words: list[dict], dbfs: float, logprob: float, no_speech: flo
     flags = []
     if dbfs < quiet or any(quiet_words):
         flags.append("quiet-audio")
-    if logprob < ASR_SETTINGS["low_logprob"]:
+    if logprob is not None and logprob < ASR_SETTINGS["low_logprob"]:
         flags.append("low-asr-confidence")
-    if no_speech >= ASR_SETTINGS["no_speech_probability"]:
+    if no_speech is not None and no_speech >= ASR_SETTINGS["no_speech_probability"]:
         flags.append("possible-non-speech")
-    if any(w["probability"] < ASR_SETTINGS["low_word_probability"] for w in words):
+    if any(
+        w["probability"] is not None and w["probability"] < ASR_SETTINGS["low_word_probability"]
+        for w in words
+    ):
         flags.append("low-word-confidence")
     if not words:
         flags.append("missing-word-timestamps")
     return flags
+
+
+def _word_probability(word: dict) -> float | None:
+    raw = word.get("probability")
+    if raw is None:
+        raw = word.get("conf")
+    return round(float(raw), 6) if raw is not None else None
 
 
 def normalized_speech(raw: dict, pcm: np.ndarray) -> list[dict]:
@@ -191,15 +253,17 @@ def normalized_speech(raw: dict, pcm: np.ndarray) -> list[dict]:
                         "start": word_start,
                         "end": word_end,
                         "text": word["word"],
-                        "probability": round(float(word["probability"]), 6),
+                        "probability": _word_probability(word),
                         "rms_dbfs": signal_dbfs(word_start, word_end),
                     }
                 )
 
         words.sort(key=lambda w: w["start"])
         dbfs = signal_dbfs(start, end)
-        logprob = float(segment.get("avg_logprob", 0))
-        no_speech = float(segment.get("no_speech_prob", 0))
+        raw_logprob = segment.get("avg_logprob")
+        raw_no_speech = segment.get("no_speech_prob")
+        logprob = float(raw_logprob) if raw_logprob is not None else None
+        no_speech = float(raw_no_speech) if raw_no_speech is not None else None
         segments.append(
             {
                 "start": start,
@@ -220,6 +284,7 @@ def transcribe(
     media: dict,
     model: Path,
     wav: Path,
+    remote_asr: RemoteASRConfig | None = None,
 ) -> dict:
     if len(media["streams"]) == 1:
         return {"language": None, "flags": ["no-audio-stream"], "segments": []}
@@ -228,23 +293,26 @@ def transcribe(
     if not np.any(pcm):
         return {"language": None, "flags": ["silent-audio"], "segments": []}
 
-    # An absolute directory path keeps model loading local. Set the Hub's
-    # offline mode before importing MLX Whisper as a second line of defense.
-    os.environ["HF_HUB_OFFLINE"] = "1"
-    try:
-        import mlx_whisper
+    if remote_asr is not None:
+        raw = transcribe_remote(pcm, REMOTE_ASR_SETTINGS["sample_rate"], remote_asr)
+    else:
+        # An absolute directory path keeps model loading local. Set the Hub's
+        # offline mode before importing MLX Whisper as a second line of defense.
+        os.environ["HF_HUB_OFFLINE"] = "1"
+        try:
+            import mlx_whisper
 
-        with redirect_stdout(sys.stderr):
-            raw = mlx_whisper.transcribe(
-                pcm.astype(np.float32) / 32768,
-                path_or_hf_repo=str(model),
-                task="transcribe",
-                word_timestamps=ASR_SETTINGS["word_timestamps"],
-                condition_on_previous_text=ASR_SETTINGS["condition_on_previous_text"],
-                verbose=None,
-            )
-    except (ImportError, OSError, RuntimeError, ValueError) as error:
-        raise EvidenceError(f"Local MLX Whisper failed: {error}") from error
+            with redirect_stdout(sys.stderr):
+                raw = mlx_whisper.transcribe(
+                    pcm.astype(np.float32) / 32768,
+                    path_or_hf_repo=str(model),
+                    task="transcribe",
+                    word_timestamps=ASR_SETTINGS["word_timestamps"],
+                    condition_on_previous_text=ASR_SETTINGS["condition_on_previous_text"],
+                    verbose=None,
+                )
+        except (ImportError, OSError, RuntimeError, ValueError) as error:
+            raise EvidenceError(f"Local MLX Whisper failed: {error}") from error
     segments = normalized_speech(raw, pcm)
     return {
         "language": raw.get("language"),

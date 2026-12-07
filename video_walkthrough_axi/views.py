@@ -234,6 +234,12 @@ def escape(text: str) -> str:
     return re.sub(r"([\\`*_{}\[\]<>#!|&])", r"\\\1", text)
 
 
+def _join_words(words: list[str]) -> str:
+    if any(word[:1].isspace() for word in words):
+        return " ".join("".join(words).split())
+    return " ".join(part for word in words if (part := word.strip()))
+
+
 def speech_by_frame(frames: list[dict], timeline: list[dict]) -> list[list[tuple[str, list]]]:
     times = [screen_time(frame) for frame in frames]
     # Slot zero contains speech before the first decoded screenshot, if any.
@@ -252,7 +258,7 @@ def speech_by_frame(frames: list[dict], timeline: list[dict]) -> list[list[tuple
             index = bisect.bisect_right(times, word["start"])
             parts.setdefault(index, []).append(word["text"])
         for index, words in parts.items():
-            slots[index].append((" ".join("".join(words).split()), speech["flags"]))
+            slots[index].append((_join_words(words), speech["flags"]))
     return slots
 
 
