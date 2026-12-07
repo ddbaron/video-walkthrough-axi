@@ -16,3 +16,4 @@ EVENT_FIELDS = (
 )
 DEFAULT_EVENT_FIELDS = ("kind", "time", "path", "speech")
 OVERVIEW_FIELDS = ("media", "flags", "counts", "transcript", "speech", "frames")
+DEFAULT_OVERVIEW_FIELDS = ("media", "flags", "counts", "transcript", "speech")

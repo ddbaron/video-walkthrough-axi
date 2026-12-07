@@ -20,9 +20,9 @@ AGENTS = {
 
 def is_bundle(path: Path) -> bool:
     manifest = path / "manifest.json"
-    if path.is_symlink() or manifest.is_symlink() or not manifest.is_file():
-        return False
     try:
+        if path.is_symlink() or manifest.is_symlink() or not manifest.is_file():
+            return False
         data = json.loads(manifest.read_text(encoding="utf-8"))
         return (
             isinstance(data, dict)

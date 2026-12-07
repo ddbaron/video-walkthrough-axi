@@ -30,6 +30,18 @@ class AsrError(EvidenceError):
         self.guidance = guidance
 
 
+class ToolError(EvidenceError):
+    """A media tool failure with corrective guidance."""
+
+    def __init__(self, message: str, guidance: str) -> None:
+        super().__init__(message)
+        self.guidance = guidance
+
+
+class BundleError(EvidenceError):
+    """An inconsistent evidence bundle."""
+
+
 def device_signature(path: Path | int) -> tuple:
     info = os.stat(path)
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
@@ -44,11 +56,17 @@ def run(command: list[str], *, env: dict[str, str] | None = None) -> str:
     try:
         return subprocess.run(command, capture_output=True, text=True, check=True, env=env).stdout
     except FileNotFoundError as error:
-        raise EvidenceError(f"Install {command[0]} and make it available on PATH.") from error
+        raise ToolError(
+            f"Install {command[0]} and make it available on PATH.",
+            "Install the named tool and put it on PATH, then retry.",
+        ) from error
     except subprocess.CalledProcessError as error:
         detail = error.stderr.strip().splitlines()
         message = detail[-1] if detail else f"exit {error.returncode}"
-        raise EvidenceError(f"{command[0]} failed: {message}") from error
+        raise ToolError(
+            f"{command[0]} failed: {message}",
+            "Check the tool error above and retry.",
+        ) from error
 
 
 def probe(source: Path) -> dict:

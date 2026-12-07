@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .media import AsrError, EvidenceError, device_signature, digest, run
+from .media import AsrError, BundleError, EvidenceError, device_signature, digest, run
 from .remote_asr import (
     REMOTE_CHUNK_SECONDS,
     REMOTE_RESPONSE_FORMAT,
@@ -74,7 +74,7 @@ def snapshot_inputs(directory: Path, inputs: dict[str, BackendInput]) -> None:
         snapshot = directory / name
         shutil.copyfile(item.path, snapshot)
         if digest(snapshot) != item.sha256:
-            raise EvidenceError("Speech or OCR backend inputs changed during processing.")
+            raise BundleError("Speech or OCR backend inputs changed during processing.")
 
 
 def _local_asr_config(

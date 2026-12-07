@@ -9,7 +9,13 @@ from pathlib import Path
 
 from . import __version__
 from .hooks import AGENTS, PROGRAM, bundle_directories, last_session
-from .schema import DEFAULT_EVENT_FIELDS, EVENT_FIELDS, OVERVIEW_FIELDS, TEXT_LIMIT
+from .schema import (
+    DEFAULT_EVENT_FIELDS,
+    DEFAULT_OVERVIEW_FIELDS,
+    EVENT_FIELDS,
+    OVERVIEW_FIELDS,
+    TEXT_LIMIT,
+)
 
 EXAMPLES = {
     "prepare": ("recording.mp4 --out bundle", "recording.mp4 --out bundle --ocr auto"),
@@ -119,8 +125,6 @@ def add_view_ocr(command: argparse.ArgumentParser) -> None:
 
 def add_fields(command, choices, default):
     def parse_fields(value):
-        if value == "all":
-            return choices
         fields = tuple(dict.fromkeys(value.split(",")))
         invalid = set(fields) - set(choices)
         if invalid:
@@ -133,7 +137,7 @@ def add_fields(command, choices, default):
         "--fields",
         type=parse_fields,
         metavar="FIELD,...",
-        help=f"select {', '.join(choices)}, or all (default: {', '.join(default)})",
+        help=f"select {', '.join(choices)} (default: {', '.join(default)})",
     )
     command.add_argument("--full", action="store_true", help="show complete text previews")
 
@@ -214,7 +218,7 @@ def parser() -> EvidenceParser:
     summary = command("overview", "summarize recording metadata, counts and speech")
     summary.description = "Summarize the recording and group likely silence hallucinations."
     summary.add_argument("bundle", type=Path, metavar="BUNDLE")
-    add_fields(summary, OVERVIEW_FIELDS, OVERVIEW_FIELDS[:-1])
+    add_fields(summary, OVERVIEW_FIELDS, DEFAULT_OVERVIEW_FIELDS)
 
     sheets = command("contact-sheet", "save labeled thumbnail grids under bundle extracts")
     sheets.add_argument("bundle", type=Path, metavar="BUNDLE")
@@ -372,7 +376,7 @@ def run_media_command(args):
         case "inspect":
             result = inspect_result(args)
         case "overview":
-            fields = args.fields or OVERVIEW_FIELDS[:-1]
+            fields = args.fields or DEFAULT_OVERVIEW_FIELDS
             result = overview(args.bundle.resolve(), fields=fields, full=args.full)
             result["help"] = [command_line("contact-sheet", args.bundle)]
             if not args.full and has_truncated_text(result.get("speech", []), ("text",)):
@@ -394,25 +398,30 @@ def run_media_command(args):
 
 
 def recovery(args, error):
-    from .media import AsrError, CropError
+    from .media import AsrError, BundleError, CropError, ToolError
     from .views import CursorError
 
+    bundle_guidance = (
+        f"Use a bundle directory containing its original manifest and evidence, or rebuild with "
+        f"{PROGRAM} prepare <recording> --out <new-bundle>."
+    )
     if isinstance(error, CursorError):
         return "Omit --cursor to restart, or reuse next_cursor with the same window and filters."
     if isinstance(error, AsrError):
         return error.guidance
+    if isinstance(error, ToolError):
+        return error.guidance
+    if isinstance(error, BundleError):
+        return bundle_guidance
+    if isinstance(error, CropError):
+        return "Reduce --crop to fit the source resolution, or omit it to extract the full frame."
     if args.command == "prepare":
         return (
             "Supply a readable local video and a writable --out directory outside the source file."
         )
-    if isinstance(error, CropError):
-        return "Reduce --crop to fit the source resolution, or omit it to extract the full frame."
     if isinstance(error, PermissionError):
         return "Use a readable bundle and ensure its extracts directory is writable."
-    return (
-        f"Use a bundle directory containing its original manifest and evidence, or rebuild with "
-        f"{PROGRAM} prepare <recording> --out <new-bundle>."
-    )
+    return bundle_guidance
 
 
 def run_setup(args) -> int:

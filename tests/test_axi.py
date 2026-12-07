@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -56,6 +57,19 @@ def test_home_and_walkthrough(demo, tmp_path):
     assert markdown.startswith("# Draft walkthrough")
     assert cli("walkthrough", bundle) == markdown
     assert not (bundle / "walkthrough.md").exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_home_skips_unreadable_children(tmp_path):
+    hidden = tmp_path / "hidden"
+    hidden.mkdir()
+    hidden.chmod(0)
+    try:
+        home = toon(cwd=tmp_path)
+        assert home["total"] == 0 and home["bundles"] == []
+        assert toon("setup", "capture", cwd=tmp_path) == {"captured": {"bundles": 0}}
+    finally:
+        hidden.chmod(0o700)
 
 
 def test_full_previews_and_pagination(demo, tmp_path, monkeypatch):
@@ -221,11 +235,50 @@ def test_asr_error_guidance(demo, tmp_path):
     assert "loopback" in public_host["help"]
 
 
+def test_prepare_failure_guidance(demo, tmp_path):
+    source, _ = demo
+    missing_tools = toon(
+        "prepare",
+        source,
+        "--out",
+        tmp_path / "no-tools",
+        code=1,
+        env={**os.environ, "PATH": ""},
+    )
+    assert "PATH" in missing_tools["help"]
+    assert "writable --out" not in missing_tools["help"]
+
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "manifest.json").write_text("{")
+    corrupt = toon("prepare", source, "--out", broken, code=1)
+    assert "rebuild" in corrupt["help"]
+    assert "writable --out" not in corrupt["help"]
+
+    schema = tmp_path / "schema"
+    schema.mkdir()
+    (schema / "manifest.json").write_text('{"schema_version": 99}')
+    old_schema = toon("prepare", source, "--out", schema, code=1)
+    assert "rebuild" in old_schema["help"]
+
+    inside = tmp_path / "inside"
+    inside.mkdir()
+    nested_temp = toon(
+        "prepare",
+        source,
+        "--out",
+        inside,
+        code=1,
+        env={**os.environ, "TMPDIR": str(inside)},
+    )
+    assert "rebuild" in nested_temp["help"]
+
+
 def test_help_and_versions_do_not_load_media():
     code = """
 import sys
-from video_walkthrough_axi.cli import main
 sys.modules.update({module: None for module in ('av', 'numpy', 'PIL', 'toon_format')})
+from video_walkthrough_axi.cli import main
 sys.argv = ['video-walkthrough-axi', *sys.argv[1:]]
 raise SystemExit(main())
 """

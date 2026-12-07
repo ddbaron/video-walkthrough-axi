@@ -16,6 +16,7 @@ from . import __version__
 from .detect import SETTINGS, select_frames
 from .evidence import backend_config, screen_text, snapshot_inputs, transcribe
 from .media import (
+    BundleError,
     EvidenceError,
     device_signature,
     digest,
@@ -44,14 +45,17 @@ def read_json(path: Path):
 def local_artifact(root: Path, relative: str) -> Path:
     path = (root / relative).resolve()
     if Path(relative).is_absolute() or not path.is_relative_to(root.resolve()):
-        raise EvidenceError("Bundle artifact path escapes the bundle.")
+        raise BundleError("Bundle artifact path escapes the bundle.")
     return path
 
 
 def read_manifest(root: Path) -> dict:
-    manifest = read_json(root / "manifest.json")
+    try:
+        manifest = read_json(root / "manifest.json")
+    except ValueError as error:
+        raise BundleError(f"Expected a readable evidence manifest: {error}") from error
     if not isinstance(manifest, dict) or manifest.get("schema_version") not in (1, SCHEMA_VERSION):
-        raise EvidenceError(f"Expected evidence manifest schema version 1 or {SCHEMA_VERSION}.")
+        raise BundleError(f"Expected evidence manifest schema version 1 or {SCHEMA_VERSION}.")
     return manifest
 
 
@@ -64,7 +68,7 @@ def ensure_unchanged(path: Path, signature: tuple) -> None:
 def source_snapshot(source: Path, root: Path):
     scratch_root = Path(tempfile.gettempdir()).resolve()
     if scratch_root.is_relative_to(root.resolve()):
-        raise EvidenceError("The system temporary directory must be outside the evidence bundle.")
+        raise BundleError("The system temporary directory must be outside the evidence bundle.")
     with tempfile.TemporaryDirectory(prefix="video-walkthrough-", dir=scratch_root) as temporary:
         snapshot = Path(temporary) / f"recording{source.suffix}"
         with source.open("rb") as original, snapshot.open("wb") as copy:
@@ -254,7 +258,7 @@ def prepare(
                     evidence_backends,
                     inputs,
                 ):
-                    raise EvidenceError("Speech or OCR backend inputs changed during processing.")
+                    raise BundleError("Speech or OCR backend inputs changed during processing.")
                 ensure_unchanged(source, signature)
                 write_json(staging / "manifest.json", manifest, indent=2)
                 staging.rename(evidence / name)

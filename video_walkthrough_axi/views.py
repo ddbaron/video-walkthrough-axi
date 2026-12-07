@@ -13,8 +13,8 @@ from .bundle import event_time, load_timeline, local_artifact, read_manifest, sc
 from .media import EvidenceError, digest
 from .schema import (
     DEFAULT_EVENT_FIELDS,
+    DEFAULT_OVERVIEW_FIELDS,
     FRAME_FIELDS,
-    OVERVIEW_FIELDS,
     TEXT_LIMIT,
 )
 
@@ -145,7 +145,7 @@ def inspect_window(
 
 
 def overview(
-    root: Path, *, fields: tuple[str, ...] = OVERVIEW_FIELDS[:-1], full: bool = False
+    root: Path, *, fields: tuple[str, ...] = DEFAULT_OVERVIEW_FIELDS, full: bool = False
 ) -> dict:
     manifest = read_manifest(root)
     timeline = load_timeline(root, manifest)

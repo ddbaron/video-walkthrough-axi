@@ -5,19 +5,20 @@ import sys
 import toon_format
 
 
-def cli(*args, code=0, cwd=None):
+def cli(*args, code=0, cwd=None, env=None):
     result = subprocess.run(
         [sys.executable, "-m", "video_walkthrough_axi.cli", *map(str, args)],
         capture_output=True,
         text=True,
         cwd=cwd,
+        env=env,
     )
     assert result.returncode == code, result.stdout + result.stderr
     return result.stdout
 
 
-def toon(*args, code=0, cwd=None):
-    return toon_format.decode(cli(*args, code=code, cwd=cwd))
+def toon(*args, code=0, cwd=None, env=None):
+    return toon_format.decode(cli(*args, code=code, cwd=cwd, env=env))
 
 
 def draft(bundle, *args):
