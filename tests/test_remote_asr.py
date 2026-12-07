@@ -510,3 +510,96 @@ def test_non_finite_remote_confidence_fails_fast():
         config = remote_asr.RemoteASRConfig(server.base_url, "tdt-0.6b-v3-f16")
         with pytest.raises(EvidenceError, match="word confidence"):
             remote_asr.transcribe_remote(pcm, 16000, config)
+
+
+def test_non_finite_remote_timestamp_fails_fast_from_json():
+    pcm = np.full(16000, 5000, dtype="<i2")
+
+    def handle(path, body, index):
+        payload = {
+            "segments": [{"start": 0.0, "end": 1.0, "text": "Hi there"}],
+            "words": [
+                {"word": "Hi", "start": 0.1, "end": 0.4, "conf": 0.9},
+                {"word": "there", "start": float("nan"), "end": 0.8, "conf": 0.9},
+            ],
+        }
+        return 200, {"Content-Type": "application/json"}, json.dumps(payload).encode()
+
+    with _MockSTTServer(handle) as server:
+        config = remote_asr.RemoteASRConfig(server.base_url, "tdt-0.6b-v3-f16")
+        with pytest.raises(EvidenceError, match="non-finite timestamp"):
+            remote_asr.transcribe_remote(pcm, 16000, config)
+
+
+@pytest.mark.parametrize(
+    ("payload", "field"),
+    [
+        (
+            {
+                "segments": [{"start": 0.0, "end": 1.0, "text": "Hi"}],
+                "words": [{"word": "Hi", "start": 0.1, "end": 0.4, "conf": 10**400}],
+            },
+            "word confidence",
+        ),
+        (
+            {
+                "segments": [{"start": 0.0, "end": 1.0, "text": "Hi"}],
+                "words": [{"word": "Hi", "start": 10**400, "end": 0.4, "conf": 0.9}],
+            },
+            "timestamp",
+        ),
+        (
+            {
+                "segments": [
+                    {"start": 0.0, "end": 1.0, "text": "Hi", "avg_logprob": 10**400},
+                    {"start": 1.0, "end": 2.0, "text": "There"},
+                ],
+                "words": [{"word": "Hi", "start": 0.1, "end": 0.4, "conf": 0.9}],
+            },
+            "avg_logprob",
+        ),
+    ],
+)
+def test_overflowing_remote_numeric_fields_fail_fast(payload, field):
+    with pytest.raises(EvidenceError, match=field):
+        remote_asr._chunk_segments(payload, offset=0.0, chunk_duration=2.0)
+
+
+def test_null_remote_text_is_not_coerced_to_none_literal():
+    pcm = np.full(16000 * 2, 5000, dtype="<i2")
+    empty = remote_asr._chunk_segments({"text": None, "segments": [], "words": []}, 0.0, 1.0)
+    assert empty == []
+    payload = {
+        "segments": [
+            {"start": 0.0, "end": 1.0, "text": None},
+            {"start": 1.0, "end": 2.0, "text": None},
+        ],
+        "words": [
+            {"word": None, "start": 0.1, "end": 0.4, "conf": 0.9},
+            {"word": "Open", "start": 0.5, "end": 0.8, "conf": 0.9},
+            {"word": "Save", "start": 1.1, "end": 1.4, "conf": 0.9},
+        ],
+    }
+    segments = remote_asr._chunk_segments(payload, offset=0.0, chunk_duration=2.0)
+    assert [seg["text"] for seg in segments] == ["Open", "Save"]
+    normalized = evidence.normalized_speech({"segments": segments}, pcm)
+    assert [seg["text"] for seg in normalized] == ["Open", "Save"]
+
+
+@pytest.mark.parametrize(
+    ("payload", "field"),
+    [
+        ({"text": 5, "segments": [], "words": []}, "text"),
+        ({"segments": [{"start": 0.0, "end": 1.0, "text": 5}]}, "segment text"),
+        (
+            {
+                "segments": [{"start": 0.0, "end": 1.0, "text": "Hi"}],
+                "words": [{"word": 5, "start": 0.1, "end": 0.4, "conf": 0.9}],
+            },
+            "word",
+        ),
+    ],
+)
+def test_non_string_remote_text_fails_fast(payload, field):
+    with pytest.raises(EvidenceError, match=field):
+        remote_asr._chunk_segments(payload, offset=0.0, chunk_duration=1.0)

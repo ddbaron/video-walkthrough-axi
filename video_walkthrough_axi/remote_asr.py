@@ -189,18 +189,28 @@ def _finite_float(value: object, field: str) -> float | None:
         return None
     try:
         numeric = float(value)
-    except (TypeError, ValueError) as error:
+    except (TypeError, ValueError, OverflowError) as error:
         raise EvidenceError(f"Remote ASR returned a non-numeric {field}.") from error
     if not math.isfinite(numeric):
         raise EvidenceError(f"Remote ASR returned a non-finite {field}.")
     return numeric
 
 
+def _text_field(value: object, field: str) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise EvidenceError(f"Remote ASR returned a non-string {field}.")
+    return value
+
+
 def _bound_shift(value: object, offset: float, chunk_duration: float) -> float:
     try:
         numeric = float(value)
-    except (TypeError, ValueError) as error:
+    except (TypeError, ValueError, OverflowError) as error:
         raise EvidenceError("Remote ASR returned a non-numeric timestamp.") from error
+    if not math.isfinite(numeric):
+        raise EvidenceError("Remote ASR returned a non-finite timestamp.")
     return offset + max(0.0, min(chunk_duration, numeric))
 
 
@@ -213,12 +223,13 @@ def _shift_words(raw_words: object, offset: float, chunk_duration: float) -> lis
             raise EvidenceError("Remote ASR returned a malformed word entry.")
         start = _bound_shift(item["start"], offset, chunk_duration)
         end = _bound_shift(item["end"], offset, chunk_duration)
-        if end < start or not str(item["word"]).strip():
+        word_text = _text_field(item["word"], "word")
+        if end < start or not word_text.strip():
             continue
         prob = _finite_float(item.get("probability"), "word probability")
         if prob is None:
             prob = _finite_float(item.get("conf"), "word confidence")
-        shifted.append({"word": str(item["word"]), "start": start, "end": end, "probability": prob})
+        shifted.append({"word": word_text, "start": start, "end": end, "probability": prob})
     shifted.sort(key=lambda w: (w["start"], w["end"]))
     return shifted
 
@@ -313,7 +324,7 @@ def _chunk_segments(payload: dict, offset: float, chunk_duration: float) -> list
                 {
                     "start": _bound_shift(seg["start"], offset, chunk_duration),
                     "end": _bound_shift(seg["end"], offset, chunk_duration),
-                    "text": str(seg.get("text", "")),
+                    "text": _text_field(seg.get("text"), "segment text"),
                     "words": nested,
                     "avg_logprob": _finite_float(seg.get("avg_logprob"), "avg_logprob"),
                     "no_speech_prob": _finite_float(seg.get("no_speech_prob"), "no_speech_prob"),
@@ -322,7 +333,7 @@ def _chunk_segments(payload: dict, offset: float, chunk_duration: float) -> list
         if shifted_words and not has_nested:
             _attach_words(segments, shifted_words)
         return _finalize_segments(segments)
-    text = str(payload.get("text", "")).strip()
+    text = _text_field(payload.get("text"), "text").strip()
     if not text:
         return []
     return [
