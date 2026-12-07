@@ -119,7 +119,7 @@ def add_view_ocr(command: argparse.ArgumentParser) -> None:
         choices=("on", "off"),
         nargs="?",
         const="on",
-        help="include stored OCR when on (default off; inspect enables it for OCR fields)",
+        help="include stored OCR when on (default: off)",
     )
 
 
@@ -297,10 +297,7 @@ def home(cli):
 def inspect_result(args):
     from .views import inspect_window
 
-    include_ocr = args.ocr == "on" or (
-        args.ocr is None
-        and bool(args.fields and {"ocr", "ocr_truncated"}.intersection(args.fields))
-    )
+    include_ocr = args.ocr == "on"
     result = inspect_window(
         args.bundle.resolve(),
         args.begin,
@@ -391,6 +388,10 @@ def run_media_command(args):
             )
         case "frame":
             result = extract_frame(args.bundle.resolve(), args.at, args.crop)
+            result["help"] = [
+                f"{command_line('frame', args.bundle)} --at <timestamp>",
+                command_line("contact-sheet", args.bundle),
+            ]
         case "walkthrough":
             print(walkthrough(args.bundle.resolve(), include_ocr=args.ocr == "on"), end="")
             return

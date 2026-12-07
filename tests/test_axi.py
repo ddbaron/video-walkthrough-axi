@@ -56,7 +56,7 @@ def test_home_and_walkthrough(demo, tmp_path):
     markdown = cli("walkthrough", bundle)
     assert markdown.startswith("# Draft walkthrough")
     assert cli("walkthrough", bundle) == markdown
-    assert not (bundle / "walkthrough.md").exists()
+    assert not list(bundle.rglob("*.md"))
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
@@ -128,7 +128,7 @@ def test_ocr_truncation_hint(demo, tmp_path, monkeypatch):
     )
     bundles.prepare(source, bundle, None, "auto")
 
-    args = ("inspect", bundle, "--from", 0, "--to", 20, "--limit", 100)
+    args = ("inspect", bundle, "--from", 0, "--to", 20, "--limit", 100, "--ocr", "on")
     marker = toon(*args, "--fields", "kind,ocr_truncated")
     frames = [event for event in marker["events"] if event["kind"] == "frame"]
     assert frames and all(event["ocr_truncated"] is True for event in frames)
