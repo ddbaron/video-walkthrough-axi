@@ -9,7 +9,7 @@ from pathlib import Path
 
 import av
 import pytest
-from cli_helpers import cli, frames_of, manifest_of, toon
+from cli_helpers import cli, draft, frames_of, hint_args, manifest_of, toon
 from demo_recording import (
     AMOUNT_CROP,
     FPS,
@@ -44,10 +44,17 @@ def assert_price_region(image, state):
 def test_help_and_usage():
     assert "walkthrough" in cli("--help")
     for command in ("prepare", "inspect", "overview", "contact-sheet", "frame", "walkthrough"):
-        assert "usage:" in cli(command, "--help")
-    assert "0.1.0" in cli("--version")
+        assert "Examples:" in cli(command, "--help")
+    inspect_help = " ".join(cli("inspect", "--help").split())
+    assert "default: kind, time, path, speech" in inspect_help
+    assert "default: 20" in inspect_help
+    assert "default: 0)" in inspect_help
+    overview_help = " ".join(cli("overview", "--help").split())
+    assert "default: media, flags, counts, transcript, speech" in overview_help
+    for option in ("--version", "-v", "-V"):
+        assert cli(option) == "0.1.1\n"
     assert "help" in toon("inspect", "bundle", "--from", "-1", "--to", "4", code=2)
-    assert "help" in toon("inspect", "bundle", "--from", "4", "--to", "3", code=1)
+    assert "help" in toon("inspect", "bundle", "--from", "4", "--to", "3", code=2)
     assert "help" in toon("frame", "bundle", "--at", "0", "--crop", "0,0,1,0", code=2)
 
 
@@ -86,6 +93,8 @@ def test_inspect_cursor_and_markdown(demo):
     page = toon("inspect", bundle, "--from", 1, "--to", "00:10", "--limit", 2)
     assert page["preceding_screen"]["time"] == 0
     assert page["returned"] == 2
+    total = page["total"]
+    assert "--cursor" in page["help"][0]
     events = page["events"]
     invalid = toon(
         "inspect", bundle, "--from", 0, "--to", 10, "--cursor", page["next_cursor"], code=1
@@ -111,12 +120,14 @@ def test_inspect_cursor_and_markdown(demo):
         )
         events += page["events"]
     assert [e["time"] for e in events] == sorted({e["time"] for e in events})
+    assert len(events) == total
+    assert all(set(e) == {"kind", "time", "path", "speech"} for e in events)
     frames = frames_of(bundle)
     assert [e["path"] for e in events] == [
         f["path"] for f in frames if 1 <= f["change_start"] <= 10
     ]
     assert all(e["speech"] is None and "ocr" not in e for e in events)
-    md = cli("walkthrough", bundle)
+    md = draft(bundle)
     links = re.findall(r"\[Screenshot at .*?\]\((.*?)\)", md)
     assert links == [f["path"] for f in frames]
     assert all((bundle / path).is_file() for path in links)
@@ -152,8 +163,10 @@ def test_overview_and_contact_sheet_for_legacy_bundle(demo, tmp_path):
     summary = toon("overview", bundle)
     assert summary["media"] == manifest["media"]
     assert summary["speech"] == []
-    assert [frame["path"] for frame in summary["frames"]] == [frame["path"] for frame in frames]
-    assert all("ocr" not in frame for frame in summary["frames"])
+    assert "frames" not in summary
+    index = toon("overview", bundle, "--fields", "frames")["frames"]
+    assert [frame["path"] for frame in index] == [frame["path"] for frame in frames]
+    assert all("ocr" not in frame for frame in index)
 
     all_sheets = toon("contact-sheet", bundle)
     assert all_sheets["frames"] == len(frames)
@@ -166,7 +179,8 @@ def test_overview_and_contact_sheet_for_legacy_bundle(demo, tmp_path):
     with Image.open(bundle / path) as sheet:
         assert sheet.format == "PNG"
         assert len(sheet.getcolors(sheet.width * sheet.height)) > 2
-    assert toon("contact-sheet", bundle, "--from", 99) == {"frames": 0, "sheets": []}
+    empty = toon("contact-sheet", bundle, "--from", 99)
+    assert empty["frames"] == 0 and empty["sheets"] == []
 
     timeline = manifest["artifacts"]["timeline"]
     data = json.dumps([dict(frames[0], change_start=i, time=i) for i in range(23)]).encode()
@@ -207,7 +221,7 @@ def test_inspect_filters_and_silence_summary(demo, tmp_path, monkeypatch):
     args = ("inspect", bundle, "--from", 0, "--to", 12)
     speech_page = toon(*args, "--kind", "speech", "--min-delta", 1)
     assert [event["speech"] for event in speech_page["events"]] == [s[2] for s in segments]
-    frame_args = (*args, "--kind", "frame", "--min-delta", 0.002)
+    frame_args = (*args, "--kind", "frame", "--min-delta", 0.002, "--fields", "kind,global_delta")
     frame_page = toon(*frame_args, "--limit", 1, "--ocr", "off")
     frame = frame_page["events"][0]
     assert frame["kind"] == "frame"
@@ -309,11 +323,12 @@ def test_narration_uses_screen_onset(demo, tmp_path, monkeypatch):
     )
     bundles.prepare(source, bundle, None, "off")
 
-    page = toon("inspect", bundle, "--from", 4.55, "--to", 4.8)
+    details = ("--fields", "kind,time,path,change_start,preceding_frame")
+    page = toon("inspect", bundle, "--from", 4.55, "--to", 4.8, *details)
     warning = page["preceding_screen"]
     assert warning["change_start"] == STATES["warning"][0] / FPS
     assert warning["time"] > 4.8
-    after_onset = toon("inspect", bundle, "--from", 4.55, "--to", 5.2)
+    after_onset = toon("inspect", bundle, "--from", 4.55, "--to", 5.2, *details)
     assert after_onset["preceding_screen"] == warning
     assert all(event["kind"] == "speech" for event in after_onset["events"])
     indicator = next(
@@ -323,13 +338,13 @@ def test_narration_uses_screen_onset(demo, tmp_path, monkeypatch):
     )
     assert page["events"][0]["preceding_frame"] == indicator["path"]
     assert page["events"][1]["preceding_frame"] == warning["path"]
-    steps = cli("walkthrough", bundle).split("\n## ")
+    steps = draft(bundle).split("\n## ")
     warning_index = next(i for i, step in enumerate(steps) if warning["path"] in step)
     assert "- Continue\n" in steps[warning_index - 1]
     assert "- carefully\n" in steps[warning_index]
     assert "- Approval needed\n" in steps[warning_index]
 
-    args = ("inspect", bundle, "--from", 4.49, "--to", 4.8, "--limit", 1)
+    args = ("inspect", bundle, "--from", 4.49, "--to", 4.8, "--limit", 1, *details)
     before_onset = toon(*args)
     assert before_onset["preceding_screen"]["path"] == indicator["path"]
     next_page = toon(*args, "--cursor", before_onset["next_cursor"])
@@ -365,7 +380,8 @@ def test_extended_motion_uses_capture_time(demo, tmp_path, monkeypatch, fps, rep
     )
     bundles.prepare(source, bundle, None, "off")
 
-    page = toon("inspect", bundle, "--from", 3, "--to", 4)
+    details = ("--fields", "kind,time,path,preceding_frame,change_start,reason,flags")
+    page = toon("inspect", bundle, "--from", 3, "--to", 4, *details)
     first, second, before, captured, after = page["events"]
     assert page["preceding_screen"]["time"] < 3
     assert first["kind"] == second["kind"] == "frame"
@@ -389,9 +405,9 @@ def test_extended_motion_uses_capture_time(demo, tmp_path, monkeypatch, fps, rep
         ("frame", capture_time),
         ("speech", capture_time),
     ]
-    later = toon("inspect", bundle, "--from", 4, "--to", 5)
+    later = toon("inspect", bundle, "--from", 4, "--to", 5, *details)
     assert later["preceding_screen"] == captured
-    *_, preceding_step, motion_step = cli("walkthrough", bundle).split("\n## ")
+    *_, preceding_step, motion_step = draft(bundle).split("\n## ")
     assert "- Scrolling\n" in preceding_step
     assert "- Row visible\n" in motion_step
 
@@ -399,6 +415,11 @@ def test_extended_motion_uses_capture_time(demo, tmp_path, monkeypatch, fps, rep
 def test_frame_crops_and_nearest_timestamp(demo):
     _, bundle = demo
     exact = toon("frame", bundle, "--at", 8)
+    frame_hint = hint_args(exact["help"][0], "frame")
+    sheet_hint = hint_args(exact["help"][1], "contact-sheet")
+    assert frame_hint[:2] == ["frame", str(bundle)]
+    assert frame_hint[2:] == ["--at", "<timestamp>"]
+    assert sheet_hint == ["contact-sheet", str(bundle)]
     assert exact["selection"] == "exact"
     assert exact["time"] == 8
     assert exact["path"].startswith("extracts/frame-8.")
@@ -451,9 +472,9 @@ def test_ocr_amount_and_warning(demo, tmp_path):
     assert summary["ocr_frames"] == summary["frames"]
     page = toon("inspect", bundle, "--from", 0, "--to", 12, "--limit", 100)
     assert all("ocr" not in event for event in page["events"])
-    assert "On-screen text" not in cli("walkthrough", bundle)
+    assert "On-screen text" not in draft(bundle)
     page = toon("inspect", bundle, "--from", 0, "--to", 12, "--limit", 100, "--ocr", "on")
-    assert "On-screen text" in cli("walkthrough", bundle, "--ocr", "on")
+    assert "On-screen text" in draft(bundle, "--ocr", "on")
     text = " ".join(event["ocr"] for event in page["events"])
     assert all(s in text for s in ("$24.50", "$18.50", "Selection saved", "approval required"))
     assert all(e["speech"] is None for e in page["events"])
@@ -501,4 +522,4 @@ def test_real_mlx_narration(tmp_path):
     )
     page = toon("inspect", bundle, "--from", 0, "--to", 12, "--limit", 100)
     assert any(e["speech"] and "ocr" not in e for e in page["events"])
-    assert "approval" in cli("walkthrough", bundle).lower()
+    assert "approval" in draft(bundle).lower()

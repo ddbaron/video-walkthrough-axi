@@ -11,35 +11,44 @@ from PIL import Image, ImageDraw
 
 from .bundle import event_time, load_timeline, local_artifact, read_manifest, screen_time
 from .media import EvidenceError, digest
+from .schema import (
+    DEFAULT_EVENT_FIELDS,
+    DEFAULT_OVERVIEW_FIELDS,
+    FRAME_FIELDS,
+    TEXT_LIMIT,
+)
 
-TEXT_LIMIT = 500
+
+class CursorError(EvidenceError):
+    """A cursor that does not match the current window and filters."""
 
 
-def preview(text: str) -> tuple[str, bool]:
-    return text[:TEXT_LIMIT], len(text) > TEXT_LIMIT
+def preview(text: str, full: bool) -> tuple[str, bool]:
+    if full or len(text) <= TEXT_LIMIT:
+        return text, False
+    return f"{text[:TEXT_LIMIT]}… (truncated, {len(text)} chars total)", True
 
 
 def frame_index(event: dict) -> dict:
-    fields = ("time", "change_start", "path", "reason", "global_delta", "tile_delta", "flags")
-    return {field: event[field] for field in fields}
+    return {field: event[field] for field in FRAME_FIELDS}
 
 
-def frame_preview(event: dict, include_ocr: bool) -> dict:
+def frame_preview(event: dict, include_ocr: bool, full: bool) -> dict:
     result = {"kind": "frame", **frame_index(event), "speech": None}
     if include_ocr:
         ocr = event.get("ocr")
-        text, truncated = preview(ocr["text"]) if ocr is not None else (None, False)
+        text, truncated = preview(ocr["text"], full) if ocr is not None else (None, False)
         result.update(ocr=text, ocr_truncated=truncated)
         if ocr is not None:
             result["flags"] = event["flags"] + ocr["flags"]
     return result
 
 
-def event_preview(event: dict, include_ocr: bool) -> dict:
+def event_preview(event: dict, include_ocr: bool, full: bool) -> dict:
     if event["kind"] == "frame":
-        return frame_preview(event, include_ocr)
+        return frame_preview(event, include_ocr, full)
     segment = event["speech"]
-    text, truncated = preview(segment["text"])
+    text, truncated = preview(segment["text"], full)
     result = {
         "kind": "speech",
         "time": event["time"],
@@ -64,10 +73,10 @@ def _cursor_offset(cursor: str | None, identity: str, window_size: int) -> int:
     if cursor is None:
         return 0
     if not re.fullmatch(rf"{identity}:[0-9]{{1,10}}", cursor):
-        raise EvidenceError("Invalid cursor for this bundle, time window and filters.")
+        raise CursorError("Invalid cursor for this bundle, time window and filters.")
     offset = int(cursor.split(":")[1])
     if not 0 < offset < window_size:
-        raise EvidenceError("Cursor offset is outside this time window.")
+        raise CursorError("Cursor offset is outside this time window.")
     return offset
 
 
@@ -81,6 +90,8 @@ def inspect_window(
     kind: str | None = None,
     min_delta: float = 0.0,
     include_ocr: bool = False,
+    fields: tuple[str, ...] | None = None,
+    full: bool = False,
 ) -> dict:
     manifest = read_manifest(root)
     timeline = load_timeline(root, manifest)
@@ -114,26 +125,36 @@ def inspect_window(
     paths.discard(None)
     for path in sorted(paths):
         verify_screenshot(root, frames[path])
+    selected = fields or (*DEFAULT_EVENT_FIELDS, *(("ocr",) if include_ocr else ()))
+
+    def project(event: dict) -> dict:
+        row = event_preview(event, include_ocr, full)
+        return {field: row.get(field) for field in selected}
+
     return {
-        "events": [event_preview(event, include_ocr) for event in events],
-        "preceding_screen": frame_preview(context, include_ocr) if context else None,
+        "events": [project(event) for event in events],
+        "preceding_screen": project(context) if context else None,
         "from": begin,
         "to": end,
         "returned": len(events),
+        "total": len(window),
         "next_cursor": f"{identity}:{following}" if following < len(window) else None,
         "timeline": manifest["artifacts"]["timeline"]["path"],
         "flags": [flag for flag in manifest["flags"] if include_ocr or not flag.startswith("ocr-")],
     }
 
 
-def overview(root: Path) -> dict:
+def overview(
+    root: Path, *, fields: tuple[str, ...] = DEFAULT_OVERVIEW_FIELDS, full: bool = False
+) -> dict:
     manifest = read_manifest(root)
     timeline = load_timeline(root, manifest)
     frames = []
     speech = []
     for event in timeline:
         if event["kind"] == "frame":
-            frames.append({"index": len(frames) + 1, **frame_index(event)})
+            if "frames" in fields:
+                frames.append({"index": len(frames) + 1, **frame_index(event)})
             continue
         segment = event["speech"]
         flags = set(segment["flags"])
@@ -153,17 +174,16 @@ def overview(root: Path) -> dict:
                     }
                 )
         else:
-            text, truncated = preview(segment["text"])
+            text, _ = preview(segment["text"], full)
             speech.append(
                 {
                     "start": segment["start"],
                     "end": segment["end"],
                     "text": text,
-                    "truncated": truncated,
                     "flags": segment["flags"],
                 }
             )
-    return {
+    result = {
         "media": manifest["media"],
         "flags": manifest["flags"],
         "counts": {key: manifest["counts"][key] for key in ("frames", "speech_segments", "events")},
@@ -171,6 +191,7 @@ def overview(root: Path) -> dict:
         "speech": speech,
         "frames": frames,
     }
+    return {field: result[field] for field in fields}
 
 
 def contact_sheet(root: Path, begin: float | None, end: float | None) -> dict:

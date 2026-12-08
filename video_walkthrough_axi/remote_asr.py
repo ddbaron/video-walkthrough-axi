@@ -15,12 +15,21 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .media import EvidenceError
+from .media import AsrError, EvidenceError
 
 REMOTE_CHUNK_SECONDS = 90
 REMOTE_RESPONSE_FORMAT = "verbose_json"
 REMOTE_TIMEOUT_SECONDS = 120
 SEGMENT_PAUSE_SECONDS = 0.8
+
+ASR_URL_GUIDANCE = "Fix --asr-url and --asr-model, or use --model DIR alone for local processing."
+ASR_HOST_GUIDANCE = (
+    "Use a loopback, private, or tailnet --asr-url host that resolves to a private address."
+)
+ASR_SERVER_GUIDANCE = (
+    "Check that the ASR server is running and returns OpenAI-compatible responses, or use "
+    "--model DIR alone for local processing."
+)
 
 _ALLOWED_V4 = (
     ipaddress.ip_network("127.0.0.0/8"),
@@ -55,39 +64,45 @@ def ensure_private_host(hostname: str, port: int) -> None:
         ip = None
     if ip is not None:
         if not is_allowed_ip(ip):
-            raise EvidenceError(
-                f"Remote ASR host '{hostname}' must be a loopback, private, or tailnet address."
+            raise AsrError(
+                f"Remote ASR host '{hostname}' must be a loopback, private, or tailnet address.",
+                ASR_HOST_GUIDANCE,
             )
         return
     try:
         records = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
     except socket.gaierror as error:
-        raise EvidenceError(f"Could not resolve remote ASR host '{hostname}': {error}") from error
+        raise AsrError(
+            f"Could not resolve remote ASR host '{hostname}': {error}", ASR_HOST_GUIDANCE
+        ) from error
     if not records:
-        raise EvidenceError(f"Could not resolve remote ASR host '{hostname}'.")
+        raise AsrError(f"Could not resolve remote ASR host '{hostname}'.", ASR_HOST_GUIDANCE)
     for record in records:
         resolved = ipaddress.ip_address(record[4][0].split("%", 1)[0])
         if not is_allowed_ip(resolved):
-            raise EvidenceError(
-                f"Remote ASR host '{hostname}' resolves to non-private address {resolved}."
+            raise AsrError(
+                f"Remote ASR host '{hostname}' resolves to non-private address {resolved}.",
+                ASR_HOST_GUIDANCE,
             )
 
 
 def validate_remote_asr(url: str, model: str) -> RemoteASRConfig:
     cleaned_model = model.strip()
     if not cleaned_model:
-        raise EvidenceError("--asr-model must be a non-empty model name.")
+        raise AsrError("--asr-model must be a non-empty model name.", ASR_URL_GUIDANCE)
     parsed = urllib.parse.urlsplit(url.strip())
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise EvidenceError("--asr-url must be an http:// or https:// URL with a hostname.")
+        raise AsrError(
+            "--asr-url must be an http:// or https:// URL with a hostname.", ASR_URL_GUIDANCE
+        )
     if parsed.username is not None or parsed.password is not None:
-        raise EvidenceError("--asr-url must not include embedded credentials.")
+        raise AsrError("--asr-url must not include embedded credentials.", ASR_URL_GUIDANCE)
     if parsed.query or parsed.fragment:
-        raise EvidenceError("--asr-url must not include a query string or fragment.")
+        raise AsrError("--asr-url must not include a query string or fragment.", ASR_URL_GUIDANCE)
     try:
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
     except ValueError as error:
-        raise EvidenceError(f"Invalid port in --asr-url: {error}") from error
+        raise AsrError(f"Invalid port in --asr-url: {error}", ASR_URL_GUIDANCE) from error
     ensure_private_host(parsed.hostname, port)
     base_url = urllib.parse.urlunsplit(
         (parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), "", "")
@@ -97,7 +112,10 @@ def validate_remote_asr(url: str, model: str) -> RemoteASRConfig:
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise EvidenceError("Remote ASR server attempted an HTTP redirect, which is not allowed.")
+        raise AsrError(
+            "Remote ASR server attempted an HTTP redirect, which is not allowed.",
+            ASR_SERVER_GUIDANCE,
+        )
 
 
 def encode_wav_bytes(pcm: np.ndarray, sample_rate: int) -> bytes:
@@ -166,7 +184,7 @@ def post_transcription(
         except (http.client.HTTPException, OSError):
             detail = ""
         suffix = f": {detail}" if detail else ""
-        raise EvidenceError(f"Remote ASR HTTP {error.code}{suffix}") from error
+        raise AsrError(f"Remote ASR HTTP {error.code}{suffix}", ASR_SERVER_GUIDANCE) from error
     except (
         urllib.error.URLError,
         TimeoutError,
@@ -174,13 +192,13 @@ def post_transcription(
         http.client.HTTPException,
     ) as error:
         reason = getattr(error, "reason", error)
-        raise EvidenceError(f"Remote ASR request failed: {reason}") from error
+        raise AsrError(f"Remote ASR request failed: {reason}", ASR_SERVER_GUIDANCE) from error
     try:
         payload = json.loads(raw_body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise EvidenceError(f"Remote ASR returned invalid JSON: {error}") from error
+        raise AsrError(f"Remote ASR returned invalid JSON: {error}", ASR_SERVER_GUIDANCE) from error
     if not isinstance(payload, dict):
-        raise EvidenceError("Remote ASR returned an unexpected response payload.")
+        raise AsrError("Remote ASR returned an unexpected response payload.", ASR_SERVER_GUIDANCE)
     return payload
 
 
@@ -190,9 +208,11 @@ def _finite_float(value: object, field: str) -> float | None:
     try:
         numeric = float(value)
     except (TypeError, ValueError, OverflowError) as error:
-        raise EvidenceError(f"Remote ASR returned a non-numeric {field}.") from error
+        raise AsrError(
+            f"Remote ASR returned a non-numeric {field}.", ASR_SERVER_GUIDANCE
+        ) from error
     if not math.isfinite(numeric):
-        raise EvidenceError(f"Remote ASR returned a non-finite {field}.")
+        raise AsrError(f"Remote ASR returned a non-finite {field}.", ASR_SERVER_GUIDANCE)
     return numeric
 
 
@@ -200,7 +220,7 @@ def _text_field(value: object, field: str) -> str:
     if value is None:
         return ""
     if not isinstance(value, str):
-        raise EvidenceError(f"Remote ASR returned a non-string {field}.")
+        raise AsrError(f"Remote ASR returned a non-string {field}.", ASR_SERVER_GUIDANCE)
     return value
 
 
@@ -208,19 +228,21 @@ def _bound_shift(value: object, offset: float, chunk_duration: float) -> float:
     try:
         numeric = float(value)
     except (TypeError, ValueError, OverflowError) as error:
-        raise EvidenceError("Remote ASR returned a non-numeric timestamp.") from error
+        raise AsrError(
+            "Remote ASR returned a non-numeric timestamp.", ASR_SERVER_GUIDANCE
+        ) from error
     if not math.isfinite(numeric):
-        raise EvidenceError("Remote ASR returned a non-finite timestamp.")
+        raise AsrError("Remote ASR returned a non-finite timestamp.", ASR_SERVER_GUIDANCE)
     return offset + max(0.0, min(chunk_duration, numeric))
 
 
 def _shift_words(raw_words: object, offset: float, chunk_duration: float) -> list[dict]:
     if not isinstance(raw_words, list):
-        raise EvidenceError("Remote ASR returned a malformed words list.")
+        raise AsrError("Remote ASR returned a malformed words list.", ASR_SERVER_GUIDANCE)
     shifted = []
     for item in raw_words:
         if not isinstance(item, dict) or not {"word", "start", "end"}.issubset(item):
-            raise EvidenceError("Remote ASR returned a malformed word entry.")
+            raise AsrError("Remote ASR returned a malformed word entry.", ASR_SERVER_GUIDANCE)
         start = _bound_shift(item["start"], offset, chunk_duration)
         end = _bound_shift(item["end"], offset, chunk_duration)
         word_text = _text_field(item["word"], "word")
@@ -301,12 +323,12 @@ def _chunk_segments(payload: dict, offset: float, chunk_duration: float) -> list
     raw_segments = payload.get("segments") or []
     raw_words = payload.get("words") or []
     if not isinstance(raw_segments, list):
-        raise EvidenceError("Remote ASR returned a malformed segments list.")
+        raise AsrError("Remote ASR returned a malformed segments list.", ASR_SERVER_GUIDANCE)
     shifted_words = _shift_words(raw_words, offset, chunk_duration)
     if len(raw_segments) <= 1 and shifted_words:
         single = raw_segments[0] if raw_segments else {}
         if not isinstance(single, dict):
-            raise EvidenceError("Remote ASR returned a malformed segment entry.")
+            raise AsrError("Remote ASR returned a malformed segment entry.", ASR_SERVER_GUIDANCE)
         return _split_words_into_segments(
             shifted_words,
             avg_logprob=_finite_float(single.get("avg_logprob"), "avg_logprob"),
@@ -317,7 +339,9 @@ def _chunk_segments(payload: dict, offset: float, chunk_duration: float) -> list
         has_nested = False
         for seg in raw_segments:
             if not isinstance(seg, dict) or not {"start", "end"}.issubset(seg):
-                raise EvidenceError("Remote ASR returned a malformed segment entry.")
+                raise AsrError(
+                    "Remote ASR returned a malformed segment entry.", ASR_SERVER_GUIDANCE
+                )
             nested = _shift_words(seg.get("words") or [], offset, chunk_duration)
             has_nested = has_nested or bool(nested)
             segments.append(
