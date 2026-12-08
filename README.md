@@ -16,7 +16,7 @@ python -m pip install '.[mlx]'
 
 Use `python -m pip install .` to prepare video-only recordings, use remote ASR, or read existing bundles without MLX. On macOS, Homebrew installs the media tools with `brew install ffmpeg tesseract`.
 
-To run the published package without installing the executable on `PATH`, prefix examples with `uvx` or `pipx run` (for example, `uvx video-walkthrough-axi --help`). For local audio transcription with `uvx`, use `uvx --from 'video-walkthrough-axi[mlx]' video-walkthrough-axi` followed by the command arguments.
+To run the published package without installing the executable on `PATH`, use `uvx` or `pipx run` for one-off commands (for example, `uvx video-walkthrough-axi --help`). For local audio transcription with `uvx`, use `uvx --from 'video-walkthrough-axi[mlx]' video-walkthrough-axi` followed by the command arguments. The session integration installs hooks that run the executable later, so install it first as described in [Agent session integration](#agent-session-integration).
 
 For audio, download a local MLX Whisper model once. The following example uses a quantized large-v3-turbo model.
 
@@ -60,7 +60,7 @@ Run `video-walkthrough-axi` without arguments to see evidence bundles in the cur
 
 ## Agent session integration
 
-From the directory where you start the agent and keep the evidence bundles, install hooks for your harness.
+From the directory where you start the agent and keep the evidence bundles, install hooks for your harness. Install the executable first, for example with `uv tool install 'video-walkthrough-axi[mlx]'` or `pipx install 'video-walkthrough-axi[mlx]'` (omit the extra for video-only work). The start and session-end hooks run that installed executable later, so do not run `setup hooks` or `setup capture` through `uvx` or `pipx run`.
 
 ```sh
 video-walkthrough-axi setup hooks --agent claude
