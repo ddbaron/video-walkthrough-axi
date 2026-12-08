@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 import toon_format
-from cli_helpers import cli, toon
+from cli_helpers import cli, hint_args, toon
 
 from video_walkthrough_axi import bundle as bundles
 from video_walkthrough_axi.hooks import AGENTS, MARKER, PROGRAM, SNAPSHOT, install
@@ -103,6 +103,28 @@ def test_home_reveals_all_bundles(tmp_path):
     assert revealed["total"] == 12
     assert len(revealed["bundles"]) == 12
     assert toon("--all", cwd=tmp_path)["bundles"] == revealed["bundles"]
+
+
+def test_suggested_commands_use_running_invocation(demo, tmp_path):
+    _, bundle = demo
+    decoy_dir = tmp_path / "decoy"
+    decoy_dir.mkdir()
+    decoy = decoy_dir / PROGRAM
+    decoy.write_text("#!/bin/sh\nexit 9\n")
+    decoy.chmod(0o755)
+    environment = {
+        **os.environ,
+        "PATH": f"{decoy_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+    }
+    home = toon(cwd=bundle.parent, env=environment)
+    hint = home["help"][0]
+    result = subprocess.run(
+        ["/bin/sh", "-c", hint], cwd=bundle.parent, capture_output=True, text=True, env=environment
+    )
+    assert result.returncode == 0, result.stderr
+    overview = toon_format.decode(result.stdout)
+    assert overview["media"]
+    assert overview["counts"]["frames"] > 0
 
 
 def test_home_bin_keeps_relative_invocation(tmp_path):
@@ -214,11 +236,11 @@ def test_full_previews_and_pagination(demo, tmp_path, monkeypatch):
     marker = toon(*args, "--fields", "speech_truncated", "--cursor", page["next_cursor"])
     assert marker["events"] == [{"speech_truncated": True}]
     hint = next(hint for hint in marker["help"] if "--full" in hint)
-    hint_args = shlex.split(hint)[1:]
-    assert hint_args[hint_args.index("--cursor") + 1] == page["next_cursor"]
-    assert toon(*hint_args)["events"] == [{"speech_truncated": False, "speech": second_text}]
-    next_args = shlex.split(page["help"][0])[1:]
-    full_args = shlex.split(page["help"][1])[1:]
+    hint_command = hint_args(hint, "inspect")
+    assert hint_command[hint_command.index("--cursor") + 1] == page["next_cursor"]
+    assert toon(*hint_command)["events"] == [{"speech_truncated": False, "speech": second_text}]
+    next_args = hint_args(page["help"][0], "inspect")
+    full_args = hint_args(page["help"][1], "inspect")
     next_page = toon(*next_args)
     assert next_page["total"] == 2 and next_page["next_cursor"] is None
     full = toon(*full_args, "--fields", "speech")
@@ -226,7 +248,7 @@ def test_full_previews_and_pagination(demo, tmp_path, monkeypatch):
     assert not any("--full" in hint and "--cursor" not in hint for hint in full["help"])
     overview = toon("overview", bundle, "--fields", "speech")
     assert overview["speech"][0]["text"] == page["events"][0]["speech"]
-    assert toon(*shlex.split(overview["help"][0])[1:])["speech"][0]["text"] == first_text
+    assert toon(*hint_args(overview["help"][0], "overview"))["speech"][0]["text"] == first_text
 
 
 def test_ocr_truncation_hint(demo, tmp_path, monkeypatch):
@@ -264,7 +286,7 @@ def test_ocr_truncation_hint(demo, tmp_path, monkeypatch):
     frames = [event for event in marker["events"] if event["kind"] == "frame"]
     assert frames and all(event["ocr_truncated"] is True for event in frames)
     hint = next(hint for hint in marker["help"] if "--full" in hint)
-    expanded = toon(*shlex.split(hint)[1:])
+    expanded = toon(*hint_args(hint, "inspect"))
     assert all(event["ocr"] == long_text for event in expanded["events"])
     assert all(event["ocr_truncated"] is False for event in expanded["events"])
 

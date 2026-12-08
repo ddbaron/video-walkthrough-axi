@@ -1,4 +1,5 @@
 import json
+import shlex
 import subprocess
 import sys
 
@@ -23,6 +24,11 @@ def toon(*args, code=0, cwd=None, env=None):
 
 def draft(bundle, *args):
     return cli("walkthrough", bundle, *args)
+
+
+def hint_args(hint, command):
+    args = shlex.split(hint)
+    return args[args.index(command) :]
 
 
 def manifest_of(bundle):

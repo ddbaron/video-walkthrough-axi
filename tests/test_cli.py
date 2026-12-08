@@ -2,7 +2,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 from fractions import Fraction
@@ -10,7 +9,7 @@ from pathlib import Path
 
 import av
 import pytest
-from cli_helpers import cli, draft, frames_of, manifest_of, toon
+from cli_helpers import cli, draft, frames_of, hint_args, manifest_of, toon
 from demo_recording import (
     AMOUNT_CROP,
     FPS,
@@ -416,10 +415,11 @@ def test_extended_motion_uses_capture_time(demo, tmp_path, monkeypatch, fps, rep
 def test_frame_crops_and_nearest_timestamp(demo):
     _, bundle = demo
     exact = toon("frame", bundle, "--at", 8)
-    frame_hint, sheet_hint = (shlex.split(hint) for hint in exact["help"])
-    assert frame_hint[:3] == ["video-walkthrough-axi", "frame", str(bundle)]
-    assert frame_hint[3:] == ["--at", "<timestamp>"]
-    assert sheet_hint == ["video-walkthrough-axi", "contact-sheet", str(bundle)]
+    frame_hint = hint_args(exact["help"][0], "frame")
+    sheet_hint = hint_args(exact["help"][1], "contact-sheet")
+    assert frame_hint[:2] == ["frame", str(bundle)]
+    assert frame_hint[2:] == ["--at", "<timestamp>"]
+    assert sheet_hint == ["contact-sheet", str(bundle)]
     assert exact["selection"] == "exact"
     assert exact["time"] == 8
     assert exact["path"].startswith("extracts/frame-8.")

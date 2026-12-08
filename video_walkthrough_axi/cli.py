@@ -274,7 +274,7 @@ HOME_LIMIT = 10
 
 
 def command_line(command, *args):
-    return shlex.join([PROGRAM, command, *map(str, args)])
+    return f"{home_command()} {shlex.join([command, *map(str, args)])}"
 
 
 def collapse_home(path: str) -> str:
@@ -306,7 +306,7 @@ def home(cli, *, all_bundles: bool = False):
     help_lines = [
         command_line("overview", bundles[0].relative_to(directory))
         if bundles
-        else f"{PROGRAM} prepare <recording> --out <bundle>",
+        else f"{command} prepare <recording> --out <bundle>",
     ]
     if len(bundles) > HOME_LIMIT and not all_bundles:
         help_lines.append(f"{command} --all")
@@ -430,7 +430,7 @@ def recovery(args, error):
 
     bundle_guidance = (
         f"Use a bundle directory containing its original manifest and evidence, or rebuild with "
-        f"{PROGRAM} prepare <recording> --out <new-bundle>."
+        f"{home_command()} prepare <recording> --out <new-bundle>."
     )
     if isinstance(error, CursorError):
         return "Omit --cursor to restart, or reuse next_cursor with the same window and filters."
@@ -459,7 +459,7 @@ def run_setup(args) -> int:
             output({"captured": capture_session(Path.cwd())})
         else:
             result = install(Path.cwd(), args.agent)
-            result["help"] = [f"Preview the session context with {PROGRAM}."]
+            result["help"] = [f"Preview the session context with {home_command()}."]
             if args.agent == "codex":
                 result["help"].append("Review and trust the installed hooks with Codex /hooks.")
             output(result)
