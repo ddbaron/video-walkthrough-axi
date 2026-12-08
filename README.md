@@ -54,7 +54,7 @@ video-walkthrough-axi walkthrough "$bundle" > "$bundle/walkthrough.md"
 
 Times accept seconds, `MM:SS`, or `HH:MM:SS`, including fractional seconds. Preview text longer than 500 characters includes the original character count. Use `--full` on `inspect` or `overview` to read the complete text. TOON results include suggested commands when there are follow-up actions. Run any command with `--help` for flags and examples. Use `-v`, `-V`, or `--version` for the version. The walkthrough draft is the one deliberate Markdown output; all other results are TOON.
 
-Run `video-walkthrough-axi` without arguments to see evidence bundles in the current directory and its immediate subdirectories.
+Run `video-walkthrough-axi` without arguments to see evidence bundles in the current directory and its immediate subdirectories. Pass `--all` to list more than the first ten.
 
 ## Agent session integration
 

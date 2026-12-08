@@ -4,11 +4,12 @@ import argparse
 import math
 import os
 import shlex
+import shutil
 import sys
 from pathlib import Path
 
 from . import __version__
-from .hooks import AGENTS, PROGRAM, bundle_directories, executable_args, last_session
+from .hooks import AGENTS, PROGRAM, bundle_directories, last_session
 from .schema import (
     DEFAULT_EVENT_FIELDS,
     DEFAULT_OVERVIEW_FIELDS,
@@ -149,6 +150,7 @@ def parser() -> EvidenceParser:
         allow_abbrev=False,
     )
     main.add_argument("-v", "-V", "--version", action="version", version=__version__)
+    main.add_argument("--all", action="store_true", help="list all bundles in the home view")
     commands = main.add_subparsers(dest="command")
     main.command_parsers = commands.choices
 
@@ -268,25 +270,47 @@ def parser() -> EvidenceParser:
     return main
 
 
+HOME_LIMIT = 10
+
+
 def command_line(command, *args):
     return shlex.join([PROGRAM, command, *map(str, args)])
 
 
-def home(cli):
+def collapse_home(path: str) -> str:
+    user_home = str(Path.home())
+    return "~" + path[len(user_home) :] if path.startswith(user_home + "/") else path
+
+
+def home_command() -> str:
+    invoked = Path(sys.argv[0])
+    if invoked.name != PROGRAM:
+        return f"{collapse_home(sys.executable)} -m video_walkthrough_axi.cli"
+    if invoked.parent == Path("."):
+        found = shutil.which(PROGRAM)
+        invoked = Path(found) if found else invoked
+    return collapse_home(str(invoked.absolute()))
+
+
+def home(cli, *, all_bundles: bool = False):
     directory = Path.cwd()
     bundles = bundle_directories(directory)
+    command = home_command()
+    shown = bundles if all_bundles else bundles[:HOME_LIMIT]
+    help_lines = [
+        command_line("overview", bundles[0].relative_to(directory))
+        if bundles
+        else f"{PROGRAM} prepare <recording> --out <bundle>",
+    ]
+    if len(bundles) > HOME_LIMIT and not all_bundles:
+        help_lines.append(f"{command} --all")
     return {
-        "bin": shlex.join(executable_args()),
+        "bin": command,
         "description": cli.description,
         "total": len(bundles),
-        "bundles": [str(path.relative_to(directory)) for path in bundles[:10]],
+        "bundles": [str(path.relative_to(directory)) for path in shown],
         **({"last_session": snapshot} if (snapshot := last_session(directory)) else {}),
-        "help": [
-            command_line("overview", bundles[0].relative_to(directory))
-            if bundles
-            else f"{PROGRAM} prepare <recording> --out <bundle>",
-            *([f"{PROGRAM} overview <bundle>"] if len(bundles) > 10 else []),
-        ],
+        "help": help_lines,
     }
 
 
@@ -453,7 +477,7 @@ def main() -> int:
     args = cli.parse_args(argv)
     if args.command is None:
         try:
-            output(home(cli))
+            output(home(cli, all_bundles=args.all))
         except OSError as error:
             output({"error": str(error), "help": "Run from a readable working directory."})
             return 1

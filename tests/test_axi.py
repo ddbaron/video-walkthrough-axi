@@ -8,10 +8,11 @@ import sys
 from pathlib import Path
 
 import pytest
+import toon_format
 from cli_helpers import cli, toon
 
 from video_walkthrough_axi import bundle as bundles
-from video_walkthrough_axi.hooks import AGENTS, MARKER, SNAPSHOT, install
+from video_walkthrough_axi.hooks import AGENTS, MARKER, PROGRAM, SNAPSHOT, install
 
 NODE = shutil.which("node")
 
@@ -53,6 +54,7 @@ def test_home_and_walkthrough(demo, tmp_path):
     assert " overview " in home["help"][0]
     assert toon(cwd=bundle)["bundles"] == ["."]
     invocation = shlex.split(home["bin"])
+    invocation[0] = str(Path(invocation[0]).expanduser())
     assert Path(invocation[0]).is_absolute()
     version = subprocess.run([*invocation, "--version"], capture_output=True, text=True)
     assert version.returncode == 0 and version.stdout.strip()
@@ -61,6 +63,48 @@ def test_home_and_walkthrough(demo, tmp_path):
     assert markdown.startswith("# Draft walkthrough")
     assert cli("walkthrough", bundle) == markdown
     assert not list(bundle.rglob("*.md"))
+
+
+def test_home_bin_console_script(tmp_path):
+    script = Path(sys.executable).with_name(PROGRAM)
+    if not script.is_file():
+        pytest.skip("the console script is not installed")
+    result = subprocess.run(
+        [PROGRAM],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PATH": str(script.parent)},
+    )
+    assert result.returncode == 0, result.stderr
+    home = toon_format.decode(result.stdout)
+    invocation = shlex.split(home["bin"])
+    assert invocation[1:] == []
+    resolved = Path(invocation[0]).expanduser()
+    assert resolved == script
+    version = subprocess.run([str(resolved), "--version"], capture_output=True, text=True)
+    assert version.returncode == 0 and version.stdout.strip()
+
+
+def test_home_reveals_all_bundles(tmp_path):
+    for index in range(12):
+        bundle = tmp_path / f"bundle-{index:02d}"
+        bundle.mkdir()
+        (bundle / "manifest.json").write_text(
+            json.dumps({"schema_version": 2, "artifacts": {}, "source": {}})
+        )
+    home = toon(cwd=tmp_path)
+    assert home["total"] == 12
+    assert len(home["bundles"]) == 10
+    reveal = next(hint for hint in home["help"] if "--all" in hint)
+    reveal_args = shlex.split(reveal)
+    reveal_args[0] = str(Path(reveal_args[0]).expanduser())
+    result = subprocess.run(reveal_args, cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    revealed = toon_format.decode(result.stdout)
+    assert revealed["total"] == 12
+    assert len(revealed["bundles"]) == 12
+    assert toon("--all", cwd=tmp_path)["bundles"] == revealed["bundles"]
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
