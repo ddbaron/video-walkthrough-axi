@@ -264,7 +264,11 @@ def parser() -> EvidenceParser:
     actions.add_parser(
         "capture",
         help="record the current bundle count for the session hook",
-        epilog=f"Examples: {PROGRAM} setup capture",
+        description="Record the current project's bundle count for the session hook.",
+        epilog="Examples:\n"
+        f"  {PROGRAM} setup capture\n"
+        f"  (cd ~/projects/recording-review && {PROGRAM} setup capture)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False,
     )
     return main

@@ -16,6 +16,8 @@ python -m pip install '.[mlx]'
 
 Use `python -m pip install .` to prepare video-only recordings, use remote ASR, or read existing bundles without MLX. On macOS, Homebrew installs the media tools with `brew install ffmpeg tesseract`.
 
+To run the published package without installing the executable on `PATH`, prefix examples with `uvx` or `pipx run` (for example, `uvx video-walkthrough-axi --help`). For local audio transcription with `uvx`, use `uvx --from 'video-walkthrough-axi[mlx]' video-walkthrough-axi` followed by the command arguments.
+
 For audio, download a local MLX Whisper model once. The following example uses a quantized large-v3-turbo model.
 
 ```sh
