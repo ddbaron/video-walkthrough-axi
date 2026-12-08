@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "video-walkthrough-axi"
-version = "0.1.2"
+version = "0.1.3"
 description = "Build local evidence bundles and draft walkthroughs from software recordings."
 readme = "README.md"
 requires-python = ">=3.11"

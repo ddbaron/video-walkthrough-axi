@@ -52,7 +52,7 @@ def test_help_and_usage():
     overview_help = " ".join(cli("overview", "--help").split())
     assert "default: media, flags, counts, transcript, speech" in overview_help
     for option in ("--version", "-v", "-V"):
-        assert cli(option) == "0.1.2\n"
+        assert cli(option) == "0.1.3\n"
     assert "help" in toon("inspect", "bundle", "--from", "-1", "--to", "4", code=2)
     assert "help" in toon("inspect", "bundle", "--from", "4", "--to", "3", code=2)
     assert "help" in toon("frame", "bundle", "--at", "0", "--crop", "0,0,1,0", code=2)
