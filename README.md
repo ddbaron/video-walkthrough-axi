@@ -97,6 +97,6 @@ python -m pytest
 python scripts/check_file_size.py
 ```
 
-See the [Ruff configuration](pyproject.toml) for the complexity limit and the [size checker](scripts/check_file_size.py) for how it counts code lines in tracked Python files that are present in the working tree.
+See the [Ruff configuration](pyproject.toml) for the complexity limit and the [size checker](scripts/check_file_size.py) for how it counts code lines in tracked Python files that are present in the working tree. The tests also run the [skill sync check](scripts/sync_skill.py), which compares the packaged skill's CLI reference with the parser; regenerate that reference with `python -m scripts.sync_skill --write` after changing commands or flags.
 
 The tests generate a fictional software demo with a dropdown, a brief confirmation, a warning, and dollar amounts. OCR checks run when Tesseract and English language data are installed. To include the macOS `say` narration and quiet speech check, install the `mlx` extra and set `VIDEO_WALKTHROUGH_TEST_MODEL` to a local model directory before running the checks.
