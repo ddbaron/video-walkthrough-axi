@@ -279,7 +279,11 @@ def command_line(command, *args):
 
 def collapse_home(path: str) -> str:
     user_home = str(Path.home())
-    return "~" + path[len(user_home) :] if path.startswith(user_home + "/") else path
+    if path == user_home:
+        return "~"
+    if path.startswith(user_home + "/"):
+        return "~/" + shlex.quote(path[len(user_home) + 1 :])
+    return shlex.quote(path)
 
 
 def home_command() -> str:

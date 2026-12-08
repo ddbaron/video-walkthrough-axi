@@ -97,14 +97,48 @@ def test_home_reveals_all_bundles(tmp_path):
     assert home["total"] == 12
     assert len(home["bundles"]) == 10
     reveal = next(hint for hint in home["help"] if "--all" in hint)
-    reveal_args = shlex.split(reveal)
-    reveal_args[0] = str(Path(reveal_args[0]).expanduser())
-    result = subprocess.run(reveal_args, cwd=tmp_path, capture_output=True, text=True)
+    result = subprocess.run(["/bin/sh", "-c", reveal], cwd=tmp_path, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     revealed = toon_format.decode(result.stdout)
     assert revealed["total"] == 12
     assert len(revealed["bundles"]) == 12
     assert toon("--all", cwd=tmp_path)["bundles"] == revealed["bundles"]
+
+
+def test_home_bin_quotes_path_with_spaces(tmp_path):
+    script = Path(sys.executable).with_name(PROGRAM)
+    if not script.is_file():
+        pytest.skip("the console script is not installed")
+    home_dir = tmp_path / "home dir"
+    bin_dir = home_dir / "my apps"
+    bin_dir.mkdir(parents=True)
+    copied = bin_dir / PROGRAM
+    copied.write_bytes(script.read_bytes())
+    copied.chmod(0o755)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    for index in range(12):
+        bundle = workspace / f"bundle-{index:02d}"
+        bundle.mkdir()
+        (bundle / "manifest.json").write_text(
+            json.dumps({"schema_version": 2, "artifacts": {}, "source": {}})
+        )
+    environment = {**os.environ, "HOME": str(home_dir), "PATH": str(bin_dir)}
+    result = subprocess.run(
+        [PROGRAM], cwd=workspace, capture_output=True, text=True, env=environment
+    )
+    assert result.returncode == 0, result.stderr
+    home = toon_format.decode(result.stdout)
+    assert home["bin"].startswith("~/")
+    assert shlex.split(home["bin"]) == [f"~/{copied.relative_to(home_dir)}"]
+    reveal = next(hint for hint in home["help"] if "--all" in hint)
+    result = subprocess.run(
+        ["/bin/sh", "-c", reveal], cwd=workspace, capture_output=True, text=True, env=environment
+    )
+    assert result.returncode == 0, result.stderr
+    revealed = toon_format.decode(result.stdout)
+    assert revealed["total"] == 12
+    assert len(revealed["bundles"]) == 12
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
