@@ -5,7 +5,27 @@ description: Turn a local software recording and its video-walkthrough-axi evide
 
 # Turn a recording into a UX walkthrough
 
-Run `video-walkthrough-axi` for local bundles and next commands. If it is not on `PATH`, prefix a one-off example with `uvx` or `pipx run`, for example `uvx video-walkthrough-axi overview BUNDLE` or `pipx run video-walkthrough-axi overview BUNDLE`. For local audio transcription without an installed MLX environment, use `uvx --from 'video-walkthrough-axi[mlx]' video-walkthrough-axi prepare FILE --out BUNDLE --model DIR`. Each command has examples under `--help`. For automatic workspace context, install the executable first, for example with `uv tool install 'video-walkthrough-axi[mlx]'` or `pipx install 'video-walkthrough-axi[mlx]'` (omit the extra for video-only work), then run `video-walkthrough-axi setup hooks --agent AGENT` with `claude`, `codex`, `opencode`, or `opencode-v1`. The installed hooks run the executable in later sessions, so do not run `setup hooks` or `setup capture` through `uvx` or `pipx run`. The skill works on demand in any harness.
+Use an installed `video-walkthrough-axi` or run one-off commands directly from the v0.1.3 GitHub tag. Replace placeholders with actual paths before running the commands:
+
+```sh
+uvx --from git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.3 video-walkthrough-axi overview BUNDLE
+pipx run --spec git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.3 video-walkthrough-axi overview BUNDLE
+```
+
+For local audio transcription without an installed MLX environment:
+
+```sh
+uvx --from 'video-walkthrough-axi[mlx] @ git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.3' video-walkthrough-axi prepare FILE --out BUNDLE --model DIR
+```
+
+Each command has examples under `--help`. For automatic workspace context, install the executable first with one of these commands (omit `[mlx]` if you don't need local audio transcription):
+
+```sh
+uv tool install 'video-walkthrough-axi[mlx] @ git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.3'
+pipx install 'video-walkthrough-axi[mlx] @ git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.3'
+```
+
+Then run `video-walkthrough-axi setup hooks --agent AGENT` with `claude`, `codex`, `opencode`, or `opencode-v1`. The installed hooks run the executable in later sessions, so do not run `setup hooks` or `setup capture` through `uvx` or `pipx run`. The skill works on demand in any harness.
 
 ## CLI reference
 

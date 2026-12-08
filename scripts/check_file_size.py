@@ -15,8 +15,7 @@ def count_code_lines(path: str) -> int:
         }
         source.seek(0)
         return sum(
-            bool(line.strip()) and row not in comment_lines
-            for row, line in enumerate(source, 1)
+            bool(line.strip()) and row not in comment_lines for row, line in enumerate(source, 1)
         )
 
 
