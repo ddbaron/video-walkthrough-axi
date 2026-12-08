@@ -105,6 +105,42 @@ def test_home_reveals_all_bundles(tmp_path):
     assert toon("--all", cwd=tmp_path)["bundles"] == revealed["bundles"]
 
 
+def test_home_bin_keeps_relative_invocation(tmp_path):
+    script = Path(sys.executable).with_name(PROGRAM)
+    if not script.is_file():
+        pytest.skip("the console script is not installed")
+    runner = tmp_path / "runner"
+    runner.mkdir()
+    running = runner / PROGRAM
+    running.write_bytes(script.read_bytes())
+    running.chmod(0o755)
+    decoy_dir = tmp_path / "decoy"
+    decoy_dir.mkdir()
+    decoy = decoy_dir / PROGRAM
+    decoy.write_text("#!/bin/sh\nexit 9\n")
+    decoy.chmod(0o755)
+    for index in range(12):
+        bundle = runner / f"bundle-{index:02d}"
+        bundle.mkdir()
+        (bundle / "manifest.json").write_text(
+            json.dumps({"schema_version": 2, "artifacts": {}, "source": {}})
+        )
+    environment = {**os.environ, "PATH": f"{decoy_dir}{os.pathsep}{script.parent}"}
+    result = subprocess.run(
+        [f"./{PROGRAM}"], cwd=runner, capture_output=True, text=True, env=environment
+    )
+    assert result.returncode == 0, result.stderr
+    home = toon_format.decode(result.stdout)
+    assert shlex.split(home["bin"]) == [str(running)]
+    reveal = next(hint for hint in home["help"] if "--all" in hint)
+    assert shlex.split(reveal)[0] == str(running)
+    revealed = subprocess.run(
+        ["/bin/sh", "-c", reveal], cwd=runner, capture_output=True, text=True, env=environment
+    )
+    assert revealed.returncode == 0, revealed.stderr
+    assert toon_format.decode(revealed.stdout)["total"] == 12
+
+
 def test_home_bin_quotes_path_with_spaces(tmp_path):
     script = Path(sys.executable).with_name(PROGRAM)
     if not script.is_file():

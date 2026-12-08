@@ -290,10 +290,12 @@ def home_command() -> str:
     invoked = Path(sys.argv[0])
     if invoked.name != PROGRAM:
         return f"{collapse_home(sys.executable)} -m video_walkthrough_axi.cli"
-    if invoked.parent == Path("."):
+    if os.path.dirname(sys.argv[0]):
+        target = invoked.absolute()
+    else:
         found = shutil.which(PROGRAM)
-        invoked = Path(found) if found else invoked
-    return collapse_home(str(invoked.absolute()))
+        target = Path(found).absolute() if found else invoked.absolute()
+    return collapse_home(str(target))
 
 
 def home(cli, *, all_bundles: bool = False):
