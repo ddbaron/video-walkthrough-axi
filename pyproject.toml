@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["av>=14,<20", "numpy>=1.26,<3", "Pillow>=10,<13", "toon-format>=1.2,<2"]
+dependencies = ["av>=14,<20", "numpy>=1.26,<3", "Pillow>=10,<14", "toon-format>=1.2,<2"]
 
 [project.optional-dependencies]
 mlx = ["mlx-whisper>=0.4.3,<0.5"]
