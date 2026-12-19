@@ -1,0 +1,119 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  release:
+    name: release (ubuntu-latest, py3.13)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      stable: ${{ steps.github-release.outputs.stable }}
+    steps:
+      - name: Check out tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Check tag matches package version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(python -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])')"
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::Tag $TAG does not match pyproject.toml version $version; expected tag v$version."
+            exit 1
+          fi
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg tesseract-ocr tesseract-ocr-eng
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install build packaging twine
+          python -m pip install -e '.[dev]'
+      - name: Tests
+        run: python -m pytest -q
+      - name: Build sdist and wheel
+        run: |
+          python -m build
+          python -m twine check dist/*
+      - name: Upload distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: distributions
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+      - name: Publish GitHub release
+        id: github-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if python - <<'PY'
+          import pathlib, tomllib
+          from packaging.version import Version
+
+          version = Version(tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])
+          raise SystemExit(1 if version.is_prerelease or version.is_devrelease else 0)
+          PY
+          then
+            flag="--latest"
+            echo "stable=true" >> "$GITHUB_OUTPUT"
+          else
+            flag="--prerelease"
+            echo "stable=false" >> "$GITHUB_OUTPUT"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; updating its assets and title."
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --title "$TAG"
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes "$flag"
+          fi
+
+  publish-pypi:
+    name: publish to PyPI
+    needs: release
+    # Reuses the release job's PEP 440 classification from pyproject.toml, so
+    # pre-release versions such as 0.2.0rc1 never reach PyPI.
+    if: needs.release.outputs.stable == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/video-walkthrough-axi
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: distributions
+          path: dist/
+      - name: Publish distributions to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          # PyPI versions cannot be reused, so a re-run skips files that are
+          # already uploaded instead of failing on the duplicate.
+          skip-existing: true
