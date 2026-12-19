@@ -16,14 +16,14 @@ python -m pip install '.[mlx]'
 
 Use `python -m pip install .` to prepare video-only recordings, use remote ASR, or read existing bundles without MLX. On macOS, Homebrew installs the media tools with `brew install ffmpeg tesseract`.
 
-For one-off commands without an executable on `PATH`, run the v0.1.4 release directly from GitHub with `uvx` or `pipx run`:
+For one-off commands without an executable on `PATH`, run the v0.1.5 release directly from GitHub with `uvx` or `pipx run`:
 
 ```sh
-uvx --from git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.4 video-walkthrough-axi --help
-pipx run --spec git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.4 video-walkthrough-axi --help
+uvx --from git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.5 video-walkthrough-axi --help
+pipx run --spec git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.5 video-walkthrough-axi --help
 ```
 
-For local audio transcription with `uvx`, use `uvx --from 'video-walkthrough-axi[mlx] @ git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.4' video-walkthrough-axi` followed by the command arguments. The session integration installs hooks that run the executable later, so install it first as described in [Agent session integration](#agent-session-integration).
+For local audio transcription with `uvx`, use `uvx --from 'video-walkthrough-axi[mlx] @ git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.5' video-walkthrough-axi` followed by the command arguments. The session integration installs hooks that run the executable later, so install it first as described in [Agent session integration](#agent-session-integration).
 
 For audio, download a local MLX Whisper model once. The following example uses a quantized large-v3-turbo model.
 
@@ -70,8 +70,8 @@ Run `video-walkthrough-axi` without arguments to see evidence bundles in the cur
 Install the executable from GitHub first. Choose one command and omit `[mlx]` if you don't need local audio transcription:
 
 ```sh
-uv tool install 'video-walkthrough-axi[mlx] @ git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.4'
-pipx install 'video-walkthrough-axi[mlx] @ git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.4'
+uv tool install 'video-walkthrough-axi[mlx] @ git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.5'
+pipx install 'video-walkthrough-axi[mlx] @ git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.5'
 ```
 
 From the directory where you start the agent and keep the evidence bundles, install hooks for your harness. The start and session-end hooks run that installed executable later, so do not run `setup hooks` or `setup capture` through `uvx` or `pipx run`.

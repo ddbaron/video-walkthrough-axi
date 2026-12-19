@@ -5,24 +5,24 @@ description: Turn a local software recording and its video-walkthrough-axi evide
 
 # Turn a recording into a UX walkthrough
 
-Use an installed `video-walkthrough-axi` or run one-off commands directly from the v0.1.4 GitHub tag. Replace placeholders with actual paths before running the commands:
+Use an installed `video-walkthrough-axi` or run one-off commands directly from the v0.1.5 GitHub tag. Replace placeholders with actual paths before running the commands:
 
 ```sh
-uvx --from git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.4 video-walkthrough-axi overview BUNDLE
-pipx run --spec git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.4 video-walkthrough-axi overview BUNDLE
+uvx --from git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.5 video-walkthrough-axi overview BUNDLE
+pipx run --spec git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.5 video-walkthrough-axi overview BUNDLE
 ```
 
 For local audio transcription without an installed MLX environment:
 
 ```sh
-uvx --from 'video-walkthrough-axi[mlx] @ git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.4' video-walkthrough-axi prepare FILE --out BUNDLE --model DIR
+uvx --from 'video-walkthrough-axi[mlx] @ git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.5' video-walkthrough-axi prepare FILE --out BUNDLE --model DIR
 ```
 
 Each command has examples under `--help`. For automatic workspace context, install the executable first with one of these commands (omit `[mlx]` if you don't need local audio transcription):
 
 ```sh
-uv tool install 'video-walkthrough-axi[mlx] @ git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.4'
-pipx install 'video-walkthrough-axi[mlx] @ git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.4'
+uv tool install 'video-walkthrough-axi[mlx] @ git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.5'
+pipx install 'video-walkthrough-axi[mlx] @ git+https://github.com/ddbaron/video-walkthrough-axi@v0.1.5'
 ```
 
 Then run `video-walkthrough-axi setup hooks --agent AGENT` with `claude`, `codex`, `opencode`, or `opencode-v1`. The installed hooks run the executable in later sessions, so do not run `setup hooks` or `setup capture` through `uvx` or `pipx run`. The skill works on demand in any harness.
