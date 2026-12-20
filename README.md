@@ -1,5 +1,7 @@
 # video-walkthrough-axi
 
+[![PyPI](https://img.shields.io/pypi/v/video-walkthrough-axi)](https://pypi.org/project/video-walkthrough-axi/)
+
 Turn a software recording into a timestamped transcript, native screenshots, a merged timeline, and a draft UX walkthrough. The [agent skill](skills/video-walkthrough/SKILL.md) guides any harness through reviewing that evidence and writing a finished workflow.
 
 ## Install
