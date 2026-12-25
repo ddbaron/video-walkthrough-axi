@@ -1,9 +1,18 @@
 import json
+import os
 import shlex
 import subprocess
 import sys
 
 import toon_format
+
+ASR_ENV_VARS = ("VIDEO_WALKTHROUGH_ASR_URL", "VIDEO_WALKTHROUGH_ASR_MODEL")
+
+
+def clean_env(**overrides):
+    env = {key: value for key, value in os.environ.items() if key not in ASR_ENV_VARS}
+    env.update(overrides)
+    return env
 
 
 def cli(*args, code=0, cwd=None, env=None):
@@ -12,7 +21,7 @@ def cli(*args, code=0, cwd=None, env=None):
         capture_output=True,
         text=True,
         cwd=cwd,
-        env=env,
+        env=clean_env() if env is None else env,
     )
     assert result.returncode == code, result.stdout + result.stderr
     return result.stdout

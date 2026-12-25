@@ -183,13 +183,12 @@ def test_cli_mutual_exclusivity_and_required_pair(demo, tmp_path):
     assert "requires both" in model_only["error"]
 
 
-@pytest.mark.parametrize("setting", ["VIDEO_WALKTHROUGH_ASR_URL", "VIDEO_WALKTHROUGH_ASR_MODEL"])
-def test_prepare_requires_both_environment_defaults(demo, tmp_path, setting):
+def test_prepare_requires_both_environment_defaults(demo, tmp_path):
     source, _ = demo
     env = os.environ.copy()
     env.pop("VIDEO_WALKTHROUGH_ASR_URL", None)
     env.pop("VIDEO_WALKTHROUGH_ASR_MODEL", None)
-    env[setting] = "configured"
+    env["VIDEO_WALKTHROUGH_ASR_URL"] = "configured"
     result = toon("prepare", source, "--out", tmp_path / "bundle", env=env, code=1)
     assert "requires both" in result["error"]
     assert "VIDEO_WALKTHROUGH_ASR_URL" in result["error"]

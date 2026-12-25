@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 import toon_format
-from cli_helpers import cli, hint_args, toon
+from cli_helpers import clean_env, cli, hint_args, toon
 
 from video_walkthrough_axi import bundle as bundles
 from video_walkthrough_axi.hooks import AGENTS, MARKER, PROGRAM, SNAPSHOT, install
@@ -400,7 +400,7 @@ def test_prepare_failure_guidance(demo, tmp_path):
         "--out",
         tmp_path / "no-tools",
         code=1,
-        env={**os.environ, "PATH": ""},
+        env=clean_env(PATH=""),
     )
     assert "PATH" in missing_tools["help"]
     assert "writable --out" not in missing_tools["help"]
@@ -426,7 +426,7 @@ def test_prepare_failure_guidance(demo, tmp_path):
         "--out",
         inside,
         code=1,
-        env={**os.environ, "TMPDIR": str(inside)},
+        env=clean_env(TMPDIR=str(inside)),
     )
     assert "rebuild" in nested_temp["help"]
 
