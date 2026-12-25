@@ -44,7 +44,7 @@ hf download mlx-community/whisper-large-v3-turbo-q4 config.json weights.npz \
 
 `hf` is installed with the `mlx` extra. An existing MLX Whisper directory with a `config.json` and `weights.safetensors` or `weights.npz` also works. Pass its local path with `--model DIR`.
 
-To make a private OpenAI-compatible speech-to-text endpoint such as aijudit the default, set both environment variables in your shell startup file or the environment that launches the tool. Replace the example URL and model with those for your server.
+To make a private OpenAI-compatible speech-to-text endpoint the default, set both environment variables in your shell startup file or the environment that launches the tool. Replace the example URL and model with those for your server.
 
 ```sh
 export VIDEO_WALKTHROUGH_ASR_URL=http://127.0.0.1:8080/v1
@@ -103,7 +103,7 @@ For on-demand guidance or a harness without hooks, install the [bundled skill](s
 
 ## Bundle and privacy
 
-Local transcription runs offline after the dependencies and model are installed. The tool loads the specified local model from disk and opens the recording with local file protocols. When a remote ASR URL and model are configured, `prepare` uploads 90-second 16 kHz mono WAV chunks to `{URL}/audio/transcriptions` using `verbose_json` word timestamps and restores each chunk's timestamp offset relative to the recording origin. `--asr-url` is restricted to loopback, private, and tailnet hosts (`127.0.0.0/8`, `::1`, RFC 1918, `fc00::/7`, and `100.64.0.0/10`) with HTTP proxies and redirects disabled. Remote ASR errors fail immediately without falling back to another backend. OCR runs locally. The original video stays at its source path.
+Local transcription runs offline after the dependencies and model are installed. The tool loads the specified local model from disk and opens the recording with local file protocols. When a remote ASR URL and model are configured, `prepare` uploads 90-second 16 kHz mono WAV chunks to `{URL}/audio/transcriptions` using `verbose_json` word timestamps and restores each chunk's timestamp offset relative to the recording origin. Remote ASR URLs are restricted to loopback, private, and tailnet hosts (`127.0.0.0/8`, `::1`, RFC 1918, `fc00::/7`, and `100.64.0.0/10`) with HTTP proxies and redirects disabled. Remote ASR errors fail immediately without falling back to another backend. OCR runs locally. The original video stays at its source path.
 
 Prepare and frame use a private directory under the system temporary directory, outside the evidence bundle, to read a copy of the recording that matches the verified hash. Allow enough space there for the copy while either command runs.
 
