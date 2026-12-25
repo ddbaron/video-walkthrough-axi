@@ -367,12 +367,14 @@ def test_asr_error_guidance(demo, tmp_path):
         narrated,
         "--out",
         tmp_path / "offline-server",
-        "--asr-url",
-        "http://127.0.0.1:1/v1",
-        "--asr-model",
-        "whisper",
+        env={
+            **os.environ,
+            "VIDEO_WALKTHROUGH_ASR_URL": "http://127.0.0.1:1/v1",
+            "VIDEO_WALKTHROUGH_ASR_MODEL": "whisper",
+        },
         code=1,
     )
+    assert "Remote ASR request failed" in offline_server["error"]
     assert "running" in offline_server["help"]
     assert "--model DIR" in offline_server["help"]
 

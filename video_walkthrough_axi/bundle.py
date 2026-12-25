@@ -268,6 +268,7 @@ def prepare(
         "bundle": str(root),
         "manifest": "manifest.json",
         "cache_hit": cache_hit,
+        "asr_backend": asr_backend["name"] if asr_backend else None,
         **manifest["counts"],
         "flags": manifest["flags"],
     }

@@ -45,6 +45,9 @@ def test_help_and_usage():
     assert "walkthrough" in cli("--help")
     for command in ("prepare", "inspect", "overview", "contact-sheet", "frame", "walkthrough"):
         assert "Examples:" in cli(command, "--help")
+    prepare_help = cli("prepare", "--help")
+    assert "VIDEO_WALKTHROUGH_ASR_URL" in prepare_help
+    assert "VIDEO_WALKTHROUGH_ASR_MODEL" in prepare_help
     inspect_help = " ".join(cli("inspect", "--help").split())
     assert "default: kind, time, path, speech" in inspect_help
     assert "default: 20" in inspect_help
@@ -52,7 +55,7 @@ def test_help_and_usage():
     overview_help = " ".join(cli("overview", "--help").split())
     assert "default: media, flags, counts, transcript, speech" in overview_help
     for option in ("--version", "-v", "-V"):
-        assert cli(option) == "0.1.5\n"
+        assert cli(option) == "0.1.6\n"
     assert "help" in toon("inspect", "bundle", "--from", "-1", "--to", "4", code=2)
     assert "help" in toon("inspect", "bundle", "--from", "4", "--to", "3", code=2)
     assert "help" in toon("frame", "bundle", "--at", "0", "--crop", "0,0,1,0", code=2)

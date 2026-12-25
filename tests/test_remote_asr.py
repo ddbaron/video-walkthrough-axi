@@ -1,6 +1,7 @@
 import http.server
 import io
 import json
+import os
 import socket
 import subprocess
 import threading
@@ -182,6 +183,48 @@ def test_cli_mutual_exclusivity_and_required_pair(demo, tmp_path):
     assert "requires both" in model_only["error"]
 
 
+@pytest.mark.parametrize("setting", ["VIDEO_WALKTHROUGH_ASR_URL", "VIDEO_WALKTHROUGH_ASR_MODEL"])
+def test_prepare_requires_both_environment_defaults(demo, tmp_path, setting):
+    source, _ = demo
+    env = os.environ.copy()
+    env.pop("VIDEO_WALKTHROUGH_ASR_URL", None)
+    env.pop("VIDEO_WALKTHROUGH_ASR_MODEL", None)
+    env[setting] = "configured"
+    result = toon("prepare", source, "--out", tmp_path / "bundle", env=env, code=1)
+    assert "requires both" in result["error"]
+    assert "VIDEO_WALKTHROUGH_ASR_URL" in result["error"]
+    assert "VIDEO_WALKTHROUGH_ASR_MODEL" in result["error"]
+
+
+def test_prepare_skips_remote_asr_without_audio(demo, tmp_path):
+    source, _ = demo
+    env = {
+        **os.environ,
+        "VIDEO_WALKTHROUGH_ASR_URL": "http://unavailable.invalid/v1",
+        "VIDEO_WALKTHROUGH_ASR_MODEL": "remote-model",
+    }
+    result = toon("prepare", source, "--out", tmp_path / "bundle", env=env)
+    assert result["asr_backend"] is None
+
+
+def test_prepare_local_model_ignores_remote_asr_defaults(demo, tmp_path):
+    source, _ = demo
+    narrated = tmp_path / "narrated.mkv"
+    _make_audio_video(source, narrated)
+    model = tmp_path / "model"
+    model.mkdir()
+    (model / "config.json").write_text("{}")
+    env = {
+        **os.environ,
+        "VIDEO_WALKTHROUGH_ASR_URL": "https://8.8.8.8/v1",
+        "VIDEO_WALKTHROUGH_ASR_MODEL": "remote-model",
+    }
+    result = toon(
+        "prepare", narrated, "--out", tmp_path / "bundle", "--model", model, env=env, code=1
+    )
+    assert "needs weights" in result["error"]
+
+
 def test_chunking_restores_offsets_and_parses_parakeet_schema():
     sample_rate = 16000
     pcm = np.full(int(5.0 * sample_rate), 5000, dtype="<i2")
@@ -257,19 +300,22 @@ def test_word_joining_and_unknown_confidence_silence_grouping(demo, tmp_path):
 
     bundle = tmp_path / "bundle"
     with _MockSTTServer(handle) as server:
+        env = {
+            **os.environ,
+            "VIDEO_WALKTHROUGH_ASR_URL": server.base_url,
+            "VIDEO_WALKTHROUGH_ASR_MODEL": "tdt-0.6b-v3-f16",
+        }
         first = toon(
             "prepare",
             narrated,
             "--out",
             bundle,
-            "--asr-url",
-            server.base_url,
-            "--asr-model",
-            "tdt-0.6b-v3-f16",
             "--ocr",
             "off",
+            env=env,
         )
         assert not first["cache_hit"]
+        assert first["asr_backend"] == "openai-compatible-http"
         assert first["speech_segments"] == 2
         assert len(server.requests) == 1
 
@@ -285,6 +331,7 @@ def test_word_joining_and_unknown_confidence_silence_grouping(demo, tmp_path):
             "tdt-0.6b-v3-f16",
             "--ocr",
             "off",
+            env={**env, "VIDEO_WALKTHROUGH_ASR_URL": "https://8.8.8.8/v1"},
         )
         assert second["cache_hit"]
         assert len(server.requests) == 1
@@ -295,12 +342,11 @@ def test_word_joining_and_unknown_confidence_silence_grouping(demo, tmp_path):
             narrated,
             "--out",
             bundle,
-            "--asr-url",
-            server.base_url,
             "--asr-model",
             "other-model",
             "--ocr",
             "off",
+            env=env,
         )
         assert not third["cache_hit"]
         assert len(server.requests) == 2
