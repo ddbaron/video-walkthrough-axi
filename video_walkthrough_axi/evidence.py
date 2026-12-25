@@ -117,11 +117,11 @@ def _local_asr_config(
     }
 
 
-def _remote_asr_option(
+def _validate_asr_options(
     model: Path | None,
     asr_url: str | None,
     asr_model: str | None,
-) -> RemoteASRConfig | None:
+) -> None:
     if model is not None and (asr_url is not None or asr_model is not None):
         raise AsrError(
             "Use either --model DIR or --asr-url with --asr-model, not both.",
@@ -129,12 +129,10 @@ def _remote_asr_option(
         )
     if (asr_url is None) != (asr_model is None):
         raise AsrError(
-            "Remote ASR requires both --asr-url and --asr-model.",
+            "Remote ASR requires both --asr-url (VIDEO_WALKTHROUGH_ASR_URL) "
+            "and --asr-model (VIDEO_WALKTHROUGH_ASR_MODEL).",
             ASR_OPTION_GUIDANCE,
         )
-    if asr_url is None or asr_model is None:
-        return None
-    return validate_remote_asr(asr_url, asr_model)
 
 
 def backend_config(
@@ -144,12 +142,13 @@ def backend_config(
     asr_url: str | None = None,
     asr_model: str | None = None,
 ) -> tuple[dict, dict, dict[str, BackendInput]]:
-    remote = _remote_asr_option(model, asr_url, asr_model)
+    _validate_asr_options(model, asr_url, asr_model)
     settings = {"asr": None, "ocr": None}
     backends = {"asr": None, "ocr": None}
     inputs = {}
     if len(media["streams"]) > 1:
-        if remote is not None:
+        if asr_url is not None and asr_model is not None:
+            remote = validate_remote_asr(asr_url, asr_model)
             settings["asr"] = REMOTE_ASR_SETTINGS
             backends["asr"] = {
                 "name": "openai-compatible-http",

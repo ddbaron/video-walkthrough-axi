@@ -26,16 +26,16 @@ python -m pip install '.[mlx]'
 
 Use `python -m pip install 'video-walkthrough-axi'` to prepare video-only recordings, use remote ASR, or read existing bundles without MLX (or `python -m pip install .` in a checkout). On macOS, Homebrew installs the media tools with `brew install ffmpeg tesseract`.
 
-For one-off commands without an executable on `PATH`, run the v0.1.5 release with `uvx` or `pipx run`:
+For one-off commands without an executable on `PATH`, run the v0.1.6 release with `uvx` or `pipx run`:
 
 ```sh
-uvx --from 'video-walkthrough-axi[mlx]==0.1.5' video-walkthrough-axi --help
-pipx run --spec 'video-walkthrough-axi[mlx]==0.1.5' video-walkthrough-axi --help
+uvx --from 'video-walkthrough-axi[mlx]==0.1.6' video-walkthrough-axi --help
+pipx run --spec 'video-walkthrough-axi[mlx]==0.1.6' video-walkthrough-axi --help
 ```
 
-For local audio transcription with `uvx`, use `uvx --from 'video-walkthrough-axi[mlx]==0.1.5' video-walkthrough-axi` followed by the command arguments. The session integration installs hooks that run the executable later, so install it first as described in [Agent session integration](#agent-session-integration).
+For local audio transcription with `uvx`, use `uvx --from 'video-walkthrough-axi[mlx]==0.1.6' video-walkthrough-axi` followed by the command arguments. The session integration installs hooks that run the executable later, so install it first as described in [Agent session integration](#agent-session-integration).
 
-For audio, download a local MLX Whisper model once. The following example uses a quantized large-v3-turbo model.
+For local transcription, download a local MLX Whisper model once. The following example uses a quantized large-v3-turbo model.
 
 ```sh
 hf download mlx-community/whisper-large-v3-turbo-q4 config.json weights.npz \
@@ -44,12 +44,15 @@ hf download mlx-community/whisper-large-v3-turbo-q4 config.json weights.npz \
 
 `hf` is installed with the `mlx` extra. An existing MLX Whisper directory with a `config.json` and `weights.safetensors` or `weights.npz` also works. Pass its local path with `--model DIR`.
 
-To use a self-hosted OpenAI-compatible speech-to-text endpoint instead of local MLX Whisper, pass `--asr-url URL` and `--asr-model NAME` (mutually exclusive with `--model`):
+To make a private OpenAI-compatible speech-to-text endpoint the default, set both environment variables in your shell startup file or the environment that launches the tool. Replace the example URL and model with those for your server.
 
 ```sh
-video-walkthrough-axi prepare ./recording.mp4 --out "$bundle" \
-  --asr-url http://127.0.0.1:8080/v1 --asr-model tdt-0.6b-v3-f16
+export VIDEO_WALKTHROUGH_ASR_URL=http://127.0.0.1:8080/v1
+export VIDEO_WALKTHROUGH_ASR_MODEL=tdt-0.6b-v3-f16
+video-walkthrough-axi prepare ./recording.mp4 --out ./bundle
 ```
+
+`--asr-url URL` and `--asr-model NAME` override their corresponding environment values for one run. Remote ASR requires both values. Use `--model DIR` by itself to select local MLX Whisper and ignore the environment defaults. Videos without an audio stream skip transcription.
 
 ## Commands
 
@@ -64,7 +67,7 @@ video-walkthrough-axi frame "$bundle" --at 00:15.250 --crop 400,160,240,90
 video-walkthrough-axi walkthrough "$bundle" > "$bundle/walkthrough.md"
 ```
 
-- **`prepare FILE --out DIR`** scans decoded frames at native resolution and merges near-identical screens using a color difference threshold. It builds a private evidence bundle, detects the speech language automatically when an audio stream is present, and publishes the manifest after validating the artifacts. Audio uses local MLX Whisper (`--model DIR`) by default, or an opt-in private OpenAI-compatible STT endpoint (`--asr-url URL --asr-model NAME`). OCR defaults to off. Pass `--ocr auto` to run Tesseract when available. An existing bundle can reuse evidence keyed by source SHA-256, settings, and backend and model fingerprints.
+- **`prepare FILE --out DIR`** scans decoded frames at native resolution and merges near-identical screens using a color difference threshold. It builds a private evidence bundle, detects the speech language automatically when an audio stream is present, and publishes the manifest after validating the artifacts. The output reports the selected transcription backend in `asr_backend`, with a null value for videos without audio. OCR defaults to off. Pass `--ocr auto` to run Tesseract when available. An existing bundle can reuse evidence keyed by source SHA-256, settings, and backend and model fingerprints.
 - **`overview BUNDLE`** returns recording metadata, flags, counts, and speech previews. Request the frame index with `--fields frames`. Consecutive speech segments flagged for both quiet audio and low confidence appear as a single entry with a time range and a count. The linked transcript retains the original speech evidence.
 - **`inspect BUNDLE --from TIME --to TIME`** returns events in recording order with the preceding screenshot, where available. Use `--kind frame` or `--kind speech` to filter events and `--min-delta FRACTION` to filter frames by the fraction of screen pixels that changed. Frame events enter the window at `change_start` and report the actual PNG timestamp as `time`. For extended-motion frames, `change_start` records when the motion began, and `time` determines window placement, screen context, and speech attribution. Follow `next_cursor` with `--cursor` and the same window and filters. The default row gives `kind`, `time`, `path`, and `speech`. The default page holds 20 events, with a maximum of 100. `total` counts all matching events before pagination. Select fields such as `--fields kind,time,path,global_delta` to see additional metadata. `--ocr on` adds stored OCR previews. Open the timeline for OCR word boxes.
 - **`contact-sheet BUNDLE`** saves PNG grids of up to 20 thumbnails each under `BUNDLE/extracts/`. Labels show each screenshot’s position in the overview frame index and its actual timestamp. Use `--from TIME` and `--to TIME` to narrow the selection. Open the native screenshots to verify text and values.
@@ -80,8 +83,8 @@ Run `video-walkthrough-axi` without arguments to see evidence bundles in the cur
 Install the executable first. Choose one command and omit `[mlx]` if you don't need local audio transcription:
 
 ```sh
-uv tool install 'video-walkthrough-axi[mlx]==0.1.5'
-pipx install 'video-walkthrough-axi[mlx]==0.1.5'
+uv tool install 'video-walkthrough-axi[mlx]==0.1.6'
+pipx install 'video-walkthrough-axi[mlx]==0.1.6'
 ```
 
 From the directory where you start the agent and keep the evidence bundles, install hooks for your harness. The start and session-end hooks run that installed executable later, so do not run `setup hooks` or `setup capture` through `uvx` or `pipx run`.
@@ -100,7 +103,7 @@ For on-demand guidance or a harness without hooks, install the [bundled skill](s
 
 ## Bundle and privacy
 
-Once dependencies and the model are installed, all commands run offline without credentials by default. The tool loads the specified local model from disk and opens the recording with local file protocols. When you explicitly pass `--asr-url` and `--asr-model`, `prepare` uploads 90-second 16 kHz mono WAV chunks to `{URL}/audio/transcriptions` using `verbose_json` word timestamps and restores each chunk's timestamp offset relative to the recording origin. `--asr-url` is restricted to loopback, private, and tailnet hosts (`127.0.0.0/8`, `::1`, RFC 1918, `fc00::/7`, and `100.64.0.0/10`) with HTTP proxies and redirects disabled. Remote ASR errors fail immediately without falling back to another backend. OCR runs locally. The original video stays at its source path.
+Local transcription runs offline after the dependencies and model are installed. The tool loads the specified local model from disk and opens the recording with local file protocols. When a remote ASR URL and model are configured, `prepare` uploads 90-second 16 kHz mono WAV chunks to `{URL}/audio/transcriptions` using `verbose_json` word timestamps and restores each chunk's timestamp offset relative to the recording origin. Remote ASR URLs are restricted to loopback, private, and tailnet hosts (`127.0.0.0/8`, `::1`, RFC 1918, `fc00::/7`, and `100.64.0.0/10`) with HTTP proxies and redirects disabled. Remote ASR errors fail immediately without falling back to another backend. OCR runs locally. The original video stays at its source path.
 
 Prepare and frame use a private directory under the system temporary directory, outside the evidence bundle, to read a copy of the recording that matches the verified hash. Allow enough space there for the copy while either command runs.
 

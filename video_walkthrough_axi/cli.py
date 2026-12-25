@@ -27,6 +27,8 @@ EXAMPLES = {
     "walkthrough": ("bundle", "bundle --ocr on"),
     "setup": ("hooks --agent claude", "hooks --agent codex"),
 }
+ASR_URL_ENV = "VIDEO_WALKTHROUGH_ASR_URL"
+ASR_MODEL_ENV = "VIDEO_WALKTHROUGH_ASR_MODEL"
 
 
 def output(values: dict) -> None:
@@ -165,24 +167,24 @@ def parser() -> EvidenceParser:
             allow_abbrev=False,
         )
 
-    setup = command("prepare", "build or reuse an evidence bundle (offline by default)")
+    setup = command("prepare", "build or reuse an evidence bundle")
     setup.add_argument("file", type=Path, metavar="FILE")
     setup.add_argument("--out", type=Path, required=True, metavar="DIR", help="bundle directory")
     setup.add_argument(
         "--model",
         type=Path,
         metavar="DIR",
-        help="local MLX Whisper model",
+        help="local MLX Whisper model (ignores remote ASR environment defaults)",
     )
     setup.add_argument(
         "--asr-url",
         metavar="URL",
-        help="opt-in remote OpenAI-compatible STT base URL (loopback, private, or tailnet)",
+        help=f"private OpenAI-compatible STT base URL (defaults to {ASR_URL_ENV})",
     )
     setup.add_argument(
         "--asr-model",
         metavar="NAME",
-        help="model name for --asr-url",
+        help=f"remote model name (defaults to {ASR_MODEL_ENV}; requires a URL)",
     )
     setup.add_argument(
         "--ocr",
@@ -385,20 +387,32 @@ def has_truncated_text(rows, fields):
     )
 
 
+def prepare_recording(args):
+    from .bundle import prepare
+
+    asr_url, asr_model = args.asr_url, args.asr_model
+    if args.model is None:
+        if asr_url is None:
+            asr_url = os.getenv(ASR_URL_ENV)
+        if asr_model is None:
+            asr_model = os.getenv(ASR_MODEL_ENV)
+    return prepare(
+        args.file.resolve(),
+        args.out.resolve(),
+        args.model.resolve() if args.model is not None else None,
+        args.ocr,
+        asr_url=asr_url,
+        asr_model=asr_model,
+    )
+
+
 def run_media_command(args):
-    from .bundle import extract_frame, prepare
+    from .bundle import extract_frame
     from .views import contact_sheet, overview, walkthrough
 
     match args.command:
         case "prepare":
-            result = prepare(
-                args.file.resolve(),
-                args.out.resolve(),
-                args.model.resolve() if args.model is not None else None,
-                args.ocr,
-                asr_url=args.asr_url,
-                asr_model=args.asr_model,
-            )
+            result = prepare_recording(args)
             result["help"] = [command_line("overview", args.out)]
         case "inspect":
             result = inspect_result(args)

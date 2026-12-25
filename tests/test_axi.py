@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 import toon_format
-from cli_helpers import cli, hint_args, toon
+from cli_helpers import clean_env, cli, hint_args, toon
 
 from video_walkthrough_axi import bundle as bundles
 from video_walkthrough_axi.hooks import AGENTS, MARKER, PROGRAM, SNAPSHOT, install
@@ -367,12 +367,14 @@ def test_asr_error_guidance(demo, tmp_path):
         narrated,
         "--out",
         tmp_path / "offline-server",
-        "--asr-url",
-        "http://127.0.0.1:1/v1",
-        "--asr-model",
-        "whisper",
+        env={
+            **os.environ,
+            "VIDEO_WALKTHROUGH_ASR_URL": "http://127.0.0.1:1/v1",
+            "VIDEO_WALKTHROUGH_ASR_MODEL": "whisper",
+        },
         code=1,
     )
+    assert "Remote ASR request failed" in offline_server["error"]
     assert "running" in offline_server["help"]
     assert "--model DIR" in offline_server["help"]
 
@@ -398,7 +400,7 @@ def test_prepare_failure_guidance(demo, tmp_path):
         "--out",
         tmp_path / "no-tools",
         code=1,
-        env={**os.environ, "PATH": ""},
+        env=clean_env(PATH=""),
     )
     assert "PATH" in missing_tools["help"]
     assert "writable --out" not in missing_tools["help"]
@@ -424,7 +426,7 @@ def test_prepare_failure_guidance(demo, tmp_path):
         "--out",
         inside,
         code=1,
-        env={**os.environ, "TMPDIR": str(inside)},
+        env=clean_env(TMPDIR=str(inside)),
     )
     assert "rebuild" in nested_temp["help"]
 
